@@ -13,7 +13,7 @@
 # 运行 Unity EditMode/PlayMode 测试并做结果判定：
 # - 可先把本包同步进宿主工程（-PackagePath），并做一次 -quit 预热编译，避免“同步后首次编译漏文件”；
 # - 轮询测试结果 XML，避免 Unity 收尾挂住时把 CI 卡死；
-# - 解析 NUnit XML：0 个用例或存在 failed 都返回非 0（Unity 自身退出码不一定可靠）。
+# - 解析 NUnit XML：校验实际通过数，拦截失败、全跳过及不确定结果。
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path $ProjectPath).Path

@@ -58,9 +58,9 @@ scope.Own(services.Timer.Every(1f, RefreshHud, scaled: true));
 | 服务 | 入口及调用约定 |
 | --- | --- |
 | `Config` | 用 `Register<T>(key, value, version, validator)` 登记，`ApplyOverrides` 原地覆盖对象，`Validate` 返回问题清单。调用方自行决定 Error 是否阻断进入游戏。配置服务保留传入对象引用，覆盖按条处理，解析失败只记日志。 |
-| `Flow` | 注册 `IGameState`，用 `StartAsync` 开始，通过 `GoToAsync` 切换。依次执行进入守卫、旧状态退出、新状态进入。守卫拒绝时保留当前状态。进入失败会标记 Failed，但旧状态已执行过退出；旧状态退出本身抛错会留下 Transitioning。 |
+| `Flow` | 注册 `IGameState`，用 `StartAsync` 开始，通过 `GoToAsync` 切换。依次执行进入守卫、旧状态退出、新状态进入。守卫拒绝时保留当前状态。退出或进入抛错、取消时标记 `Failed` 并保留来源 ID。退出未完成时，下次切换或关闭会重试清理。退出已成功时，即使新状态进入失败，也不会重复退出旧状态。 |
 | `AppLifecycle` | 订阅 `PauseChanged`、`FocusChanged`、`LowMemory`、`Quitting`。后台暂停和菜单使用同一套暂停凭据。退出通知是同步的，关键存档应在退出前完成或在通知中同步保存。根节点在就绪前不转发暂停、焦点和低内存通知。 |
-| `Saves` | `Save/Load/Exists/Delete` 同步访问 `Application.persistentDataPath/Saves` 下的槽位文件。槽位名需合法，主文件与备份均缺失时返回 `null`。读取先恢复中断事务；只有主文件内容损坏才回退 `.bak`，IO/权限错误直接抛出。两者均无法读取会抛 `InvalidDataException`。读取旧格式时不会自动重写槽位。 |
+| `Saves` | `Save/Load/Exists/Delete` 同步访问 `Application.persistentDataPath/Saves` 下的槽位文件。槽位名需合法，主文件与备份均缺失时返回 `null`。读取先恢复中断事务。主档缺失或内容损坏（含截断）时读取 `.bak` 并尝试修复主档。主备均损坏会抛 `InvalidDataException` 并保留两份错误。磁盘读取和权限错误向上传递。读取旧格式时不会自动重写槽位。 |
 | `Settings` | `ISettingsService`：描述表驱动的玩家设置（音频/画面/显示/输入/语言/辅助功能/隐私），独立存储 `persistentDataPath/Settings/settings.json`（原子写 + `.bak`）；`Set` 即时生效并防抖保存，`PreviewConfirm` 项 15 秒未提交自动回滚；切后台/退出/低内存由 `IAppLifecycle` 触发保存。实现与扩展方式见 [设置系统](../Settings/README.md)。 |
 | `Localization` | `ILocalizationService`：内置/项目 catalog、JSON 语言表合并、系统语言回退、`Get/Format` 与 `LocaleChanged`；启动顺序在 Settings 之后、UI 之前，详见 [本地化模块](../../Localization/README.md)。 |
 

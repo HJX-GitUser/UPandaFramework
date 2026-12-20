@@ -4,7 +4,14 @@
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-20
+
 ### Fixed
+
+- **池化面板** 每次出池在激活前创建新的 `OpenEvents`，刷新保留当前订阅，入池只释放本次打开的订阅。
+- **存档恢复** 内存解码时遇到截断会保留原异常并报告数据损坏，允许从有效的 `.bak` 恢复。磁盘读错误仍向上传递。
+- **流程切换** 新状态进入失败后保留来源 ID，关闭或重试不再重复退出旧状态。退出抛错或取消也会离开 `Transitioning`。
+- **CI 判定** 每份 NUnit 报告必须至少有一个通过用例，失败或不确定结果会阻止通过。基线按通过数计算，跳过不计入。Bash 检查器使用 Python 3 标准库解析 XML。
 
 - **DebugerInit FPS 在暂停时不断变大**：原实现用 `Time.deltaTime` 做 EMA，设置面板 `pauseGame` 把
   `Time.timeScale` 设为 0 后 `deltaTime` 衰减到 0、FPS 被算成无穷大。改为 `FrameRateCounter` +

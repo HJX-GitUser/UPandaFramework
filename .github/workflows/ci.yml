@@ -37,6 +37,8 @@ jobs:
           PY
       - name: 校验程序集默认引用策略
         run: python3 Tools/ci/check_asmdef_settings.py
+      - name: 验证 PowerShell 与 Bash 对 NUnit 报告的判定
+        run: python3 Tools/ci/test_check_results.py
 
   test:
     name: 测试 · ${{ matrix.unityVersion }} · ${{ matrix.testMode }}
@@ -84,7 +86,7 @@ jobs:
           customImage: ${{ matrix.unityVersion == '2021.3.45f2c1' && vars.UNITY_IMAGE_2021_3 || vars.UNITY_IMAGE_2022_3 }}
           artifactsPath: test-results/${{ matrix.unityVersion }}-${{ matrix.testMode }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
-      - name: 结果校验（0 用例、失败或少于基线用例数直接失败）
+      - name: 结果校验（通过数须达到基线，跳过不计入）
         if: always()
         run: bash Tools/ci/check-test-results.sh "test-results/${{ matrix.unityVersion }}-${{ matrix.testMode }}" --min "${{ matrix.minTests }}"
       - name: 归档测试结果

@@ -218,6 +218,45 @@ public class P1ScopeAndInputTests
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
+    // 版本 1 格式：12 字节文件头、4 字节版本、带长度前缀的类别和类型名、负载信息与数据。
+    [TestCase(5)] [TestCase(12)] [TestCase(14)] [TestCase(16)]
+    [TestCase(19)] [TestCase(21)] [TestCase(24)] [TestCase(-1)]
+    public void SaveServiceRepairsTruncatedPrimary(int length)
+    {
+        string folder = Path.Combine(Application.temporaryCachePath, "P1Save_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var saves = new FileSaveService(folder);
+            saves.Save("one", new SaveData { score = 43 });
+            string path = Path.Combine(folder, "one.save");
+            byte[] original = File.ReadAllBytes(path);
+            File.WriteAllBytes(path, original.Take(length < 0 ? original.Length - 1 : length).ToArray());
+            Assert.AreEqual(43, saves.Load<SaveData>("one").score);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+            File.Delete(path + ".bak");
+            Assert.AreEqual(43, saves.Load<SaveData>("one").score);
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+    [Test] public void SaveServiceReportsBothTruncatedFiles()
+    {
+        string folder = Path.Combine(Application.temporaryCachePath, "P1Save_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var saves = new FileSaveService(folder);
+            saves.Save("one", new SaveData { score = 43 });
+            string path = Path.Combine(folder, "one.save");
+            byte[] header = File.ReadAllBytes(path).Take(12).ToArray();
+            File.WriteAllBytes(path, header);
+            File.WriteAllBytes(path + ".bak", header);
+            var error = Assert.Throws<InvalidDataException>(() => saves.Load<SaveData>("one"));
+            var causes = (AggregateException)error.InnerException;
+            Assert.AreEqual(2, causes.InnerExceptions.Count);
+            foreach (var cause in causes.InnerExceptions)
+                Assert.IsInstanceOf<EndOfStreamException>(cause.InnerException);
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
     [Test] public void SaveServiceThrowsWhenPrimaryAndBackupAreBothCorrupt()
     {
         string folder = Path.Combine(Application.temporaryCachePath, "P1Save_" + Guid.NewGuid().ToString("N"));

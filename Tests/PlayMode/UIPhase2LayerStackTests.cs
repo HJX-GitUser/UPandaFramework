@@ -63,7 +63,15 @@ namespace UPandaGF.Tests
     {
         public int Opened;
         public int Closed;
-        public override void OnOpen(object panelArg = null) { Opened++; }
+        public readonly UnityEngine.UI.Button.ButtonClickedEvent Click = new UnityEngine.UI.Button.ButtonClickedEvent();
+        public int InstanceHits, OpenHits;
+        public UIEventScope CurrentScope => OpenEvents;
+        protected override void OnAwake() { Events.Listen(Click, () => InstanceHits++); }
+        public override void OnOpen(object panelArg = null)
+        {
+            Opened++;
+            OpenEvents.Listen(Click, () => OpenHits++);
+        }
         public override void OnClose() { Closed++; }
     }
 
@@ -422,8 +430,13 @@ namespace UPandaGF.Tests
             yield return Wait(first);
             Assert.IsNotNull(first.Result);
             Phase3PooledPanel instance = first.Result.Panel;
+            var click = instance.Click;
+            click.Invoke();
+            Assert.AreEqual(1, instance.OpenHits);
 
             yield return Wait(first.Result.CloseAsync());
+            click.Invoke();
+            Assert.AreEqual(1, instance.OpenHits);
             Assert.AreEqual(1, ui.DiagnosticPooledPanelCount);
             Assert.AreEqual(0, assets.Requests.Count);
 
@@ -434,7 +447,17 @@ namespace UPandaGF.Tests
                 yield return Wait(open);
                 Assert.IsNotNull(open.Result);
                 Assert.AreSame(instance, open.Result.Panel);
+                var scope = instance.CurrentScope;
+                // 已打开时再次请求仅刷新，不能丢失监听或重复订阅。
+                yield return Wait(ui.OpenAsync<Phase3PooledPanel>());
+                Assert.AreSame(scope, instance.CurrentScope);
+                click.Invoke();
+                Assert.AreEqual(i + 2, instance.OpenHits, "每次重开后只响应一次");
                 yield return Wait(open.Result.CloseAsync());
+                Assert.IsTrue(scope.IsDisposed);
+                click.Invoke();
+                Assert.AreEqual(i + 2, instance.OpenHits, "入池后不再响应本次打开的事件");
+                Assert.AreEqual(2 * (i + 2), instance.InstanceHits, "入池保留实例级监听");
             }
 
             Assert.AreEqual(0, ui.DiagnosticOpenPanelCount);
@@ -450,6 +473,8 @@ namespace UPandaGF.Tests
             Assert.AreEqual(1, diagnostics.PooledPanels);
 
             ui.ResetForHotUpdate();
+            click.Invoke();
+            Assert.AreEqual(202, instance.InstanceHits, "清池时释放实例级监听");
             yield return null;
             Assert.AreEqual(0, ui.DiagnosticPooledPanelCount);
             Assert.AreEqual(1, assets.Released);

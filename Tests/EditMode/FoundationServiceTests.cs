@@ -137,12 +137,18 @@ namespace UPandaGF.Tests.EditMode
             public int EnterCount, ExitCount;
             public bool Allow = true;
             public bool ThrowOnEnter;
+            public Exception ExitError;
             public StubState(string id) { Id = id; }
             public bool CanEnter(GameFlowContext context, out string reason)
             { reason = Allow ? null : "blocked"; return Allow; }
             public Task EnterAsync(GameFlowContext context, CancellationToken token)
             { EnterCount++; if (ThrowOnEnter) throw new InvalidOperationException("enter failed"); return Task.CompletedTask; }
-            public Task ExitAsync(CancellationToken token) { ExitCount++; return Task.CompletedTask; }
+            public Task ExitAsync(CancellationToken token)
+            {
+                ExitCount++;
+                if (ExitError != null) throw ExitError;
+                return Task.CompletedTask;
+            }
         }
 
         [Test]
@@ -191,6 +197,64 @@ namespace UPandaGF.Tests.EditMode
             Assert.AreEqual(GameFlowStatus.Failed, flow.Status);
             Assert.AreEqual("Boot", flow.CurrentStateId);
             flow.Dispose();
+        }
+
+        [TestCase(null)]
+        [TestCase("B")]
+        [TestCase("C")]
+        [TestCase("A")]
+        public void GameFlow_EnterFailureDoesNotExitPreviousTwice(string recovery)
+        {
+            using (var flow = new GameFlowController())
+            {
+                var a = new StubState("A");
+                var b = new StubState("B") { ThrowOnEnter = true };
+                var c = new StubState("C");
+                flow.Register(a); flow.Register(b); flow.Register(c);
+                flow.StartAsync("A").GetAwaiter().GetResult();
+                Assert.Throws<InvalidOperationException>(() => flow.GoToAsync("B").GetAwaiter().GetResult());
+                Assert.AreEqual("A", flow.CurrentStateId);
+                Assert.AreEqual(1, a.ExitCount);
+                if (recovery != null)
+                {
+                    b.ThrowOnEnter = false;
+                    flow.GoToAsync(recovery).GetAwaiter().GetResult();
+                    Assert.AreEqual(GameFlowStatus.Ready, flow.Status);
+                    Assert.AreEqual(recovery, flow.CurrentStateId);
+                    Assert.AreEqual(1, a.ExitCount);
+                }
+                flow.ShutdownAsync().GetAwaiter().GetResult();
+                Assert.AreEqual(recovery == "A" ? 2 : 1, a.EnterCount);
+                Assert.AreEqual(a.EnterCount, a.ExitCount);
+                Assert.AreEqual(recovery == "B" ? 1 : 0, b.ExitCount);
+                Assert.AreEqual(recovery == "C" ? 1 : 0, c.ExitCount);
+                Assert.IsNull(flow.CurrentStateId);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GameFlow_ExitFailureLeavesTransitioningAndCanRetry(bool cancel)
+        {
+            using (var flow = new GameFlowController())
+            {
+                var a = new StubState("A");
+                var b = new StubState("B");
+                flow.Register(a); flow.Register(b);
+                flow.StartAsync("A").GetAwaiter().GetResult();
+                a.ExitError = cancel ? (Exception)new OperationCanceledException() : new InvalidOperationException();
+                Assert.Throws(a.ExitError.GetType(), () => flow.GoToAsync("B").GetAwaiter().GetResult());
+                Assert.AreEqual(GameFlowStatus.Failed, flow.Status);
+                Assert.AreEqual("A", flow.CurrentStateId);
+                Assert.AreEqual(0, b.EnterCount);
+                // 退出未完成，仍由 A 持有资源；下次切换要重新尝试清理。
+                a.ExitError = null;
+                flow.GoToAsync("B").GetAwaiter().GetResult();
+                Assert.AreEqual(2, a.ExitCount);
+                Assert.AreEqual(1, b.EnterCount);
+                Assert.AreEqual(GameFlowStatus.Ready, flow.Status);
+                flow.ShutdownAsync().GetAwaiter().GetResult();
+            }
         }
 
         [Test]

@@ -19,7 +19,7 @@ namespace UPandaGF
         private UIManager owner;
         private IGameServices services;
         private readonly UIEventScope events = new UIEventScope();
-        private readonly UIEventScope openEvents = new UIEventScope();
+        private UIEventScope openEvents = new UIEventScope();
 
         /// <summary>
         /// 所属 UI 管理器。在 OnOpen 及之后可用；Awake/OnEnable 阶段尚未注入，请勿依赖。
@@ -29,10 +29,13 @@ namespace UPandaGF
         protected IUIService UI => owner;
         /// <summary>面板可用的完整服务集合；未通过 GameServices 装配时为 null。</summary>
         public IGameServices Services => services;
-        /// <summary>面板生命周期事件作用域；关闭/销毁时由 UIManager 统一释放。</summary>
+        /// <summary>实例级监听随面板入池保留，最终销毁时释放。</summary>
         protected UIEventScope Events => events;
-        /// <summary>每次打开的事件作用域；关闭时释放。当前与 Events 同生命周期，预留给池化。</summary>
+        /// <summary>每次打开的事件作用域；关闭时释放，刷新时保持不变。</summary>
         protected UIEventScope OpenEvents => openEvents;
+
+        // 只在出池时换新。关闭后迟到的订阅仍交给已释放的旧作用域立即解绑。
+        internal void PrepareForReuse() { openEvents = new UIEventScope(); }
 
         internal void AttachManager(UIManager manager) { owner = manager; }
         internal void AttachServices(IGameServices value) { services = value; }

@@ -1,40 +1,43 @@
 #!/usr/bin/env bash
-# 校验 NUnit XML（文件或目录）：必须至少 1 个用例且 failed=0，否则返回非 0。
-# 用法：check-test-results.sh <xml-file-or-directory> [--min N]
-#   --min N  期望的最少用例数（防止测试被误删/未收集），低于该值同样失败。
+# 用标准库解析完整的 NUnit XML，避免按行匹配漏掉多行属性或接受截断报告。
 set -euo pipefail
+exec "${PYTHON:-python3}" - "$@" <<'PY'
+import argparse
+from pathlib import Path
+import re
+import sys
+import xml.etree.ElementTree as ET
 
-TARGET="${1:?用法: check-test-results.sh <xml-file-or-directory> [--min N]}"
-shift || true
-MIN=0
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --min) MIN="${2:?--min 需要一个数字}"; shift 2 ;;
-        *) echo "未知参数：$1" >&2; exit 2 ;;
-    esac
-done
+parser = argparse.ArgumentParser()
+parser.add_argument("target", type=Path)
+parser.add_argument("--min", type=int, default=0, help="实际通过数下限，跳过不计入")
+args = parser.parse_args()
+if args.min < 0:
+    parser.error("--min 必须非负")
+files = sorted(p for p in args.target.rglob("*.xml") if p.is_file()) if args.target.is_dir() else [args.target]
+if not files:
+    parser.error(f"目录中没有测试结果 XML：{args.target}")
 
-[ -e "$TARGET" ] || { echo "测试结果不存在：$TARGET" >&2; exit 2; }
-if [ -d "$TARGET" ]; then
-    mapfile -t FILES < <(find "$TARGET" -type f -name '*.xml' | sort)
-else
-    FILES=("$TARGET")
-fi
-[ "${#FILES[@]}" -gt 0 ] || { echo "目录中没有测试结果 XML：$TARGET" >&2; exit 2; }
+passed = skipped = 0
+for path in files:
+    try:
+        run = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as error:
+        parser.error(f"无法读取报告 {path}：{error}")
+    counts = [run.get(key, "") for key in ("total", "passed", "failed", "skipped", "inconclusive")]
+    if run.tag != "test-run" or not all(re.fullmatch("[0-9]+", n) for n in counts):
+        parser.error(f"NUnit 根节点或计数无效：{path}")
+    t, p, f, s, i = map(int, counts)
+    result = run.get("result")
+    print(f"{path.name}: total={t} passed={p} failed={f} skipped={s} inconclusive={i} result={result}")
+    if t != p + f + s + i:
+        parser.error(f"用例计数不一致：{path}")
+    if result != "Passed" or not p or f or i:
+        sys.exit(f"报告未通过、无通过用例或有不确定结果：{path}")
+    passed += p
+    skipped += s
 
-TOTAL=0; PASSED=0; FAILED=0; SKIPPED=0
-for FILE in "${FILES[@]}"; do
-    LINE=$(grep -o '<test-run[^>]*>' "$FILE" | head -n 1 || true)
-    [ -n "$LINE" ] || { echo "不是 NUnit 测试结果：$FILE" >&2; exit 2; }
-    get_attr() { printf '%s' "$LINE" | grep -o "$1=\"[0-9]*\"" | head -n 1 | cut -d'"' -f2 || echo 0; }
-    T=$(get_attr total); P=$(get_attr passed); F=$(get_attr failed); S=$(get_attr skipped)
-    T=${T:-0}; P=${P:-0}; F=${F:-0}; S=${S:-0}
-    echo "$(basename "$FILE"): total=$T passed=$P failed=$F skipped=$S"
-    TOTAL=$((TOTAL + T)); PASSED=$((PASSED + P)); FAILED=$((FAILED + F)); SKIPPED=$((SKIPPED + S))
-done
-
-echo "汇总：total=$TOTAL passed=$PASSED failed=$FAILED skipped=$SKIPPED"
-if [ "$FAILED" -gt 0 ]; then echo "测试失败 $FAILED 个。" >&2; exit 1; fi
-if [ "$TOTAL" -le 0 ]; then echo "没有执行任何测试用例。" >&2; exit 1; fi
-if [ "$MIN" -gt 0 ] && [ "$TOTAL" -lt "$MIN" ]; then echo "用例数少于期望：$TOTAL < $MIN" >&2; exit 1; fi
-exit 0
+print(f"汇总：passed={passed} skipped={skipped}")
+if passed < args.min:
+    sys.exit(f"通过数少于期望：{passed} < {args.min}")
+PY

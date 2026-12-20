@@ -1031,9 +1031,13 @@ namespace UPandaGF
                 if (parent == null) throw new InvalidOperationException("UI 层级不存在：" + info.ui_Layer);
                 if (!parent.gameObject.activeSelf) parent.gameObject.SetActive(true);
 
+                BasePanel panel = null;
                 bool fromPool = info.pool && TryTakePooled(path, out instance);
                 if (fromPool)
                 {
+                    // 激活会同步触发 OnEnable，须先准备本次打开的监听作用域。
+                    panel = GetOrAddPanelComponent(instance, pending.panelType);
+                    panel.PrepareForReuse();
                     instance.transform.SetParent(parent, false);
                 }
                 else
@@ -1059,7 +1063,7 @@ namespace UPandaGF
                 if (!instance.activeSelf) instance.SetActive(true);
                 ApplyPlacement(rect, info.placement);
 
-                BasePanel panel = GetOrAddPanelComponent(instance, pending.panelType);
+                if (!fromPool) panel = GetOrAddPanelComponent(instance, pending.panelType);
                 panel.AttachManager(this);
                 panel.AttachServices(gameServices);
                 InjectPanel(panel.gameObject);

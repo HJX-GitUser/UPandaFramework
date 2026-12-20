@@ -28,7 +28,13 @@
 
 部分 PlayMode fixture 会生成临时资产、构建 AssetBundle 或暂时修改场景列表。整套测试适合在隔离宿主中运行，并核对 fixture 清理结果。Editor 菜单中的日志、事件和交互评分自检是额外验证入口。 [生命周期 fixture](PlayMode/LifecycleFixtures.cs) · [协调 fixture](PlayMode/CoordinationFixtures.cs) · [回放 fixture](PlayMode/ReplayPerformanceFixtures.cs)
 
-CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：**0 个用例或 `failed > 0` 都返回非 0**（不只看 Unity 退出码）。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
+CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
+
+## 0.8.3 定向回归
+
+- EditMode 筛选 `GameFlow_`，覆盖进入失败后关闭、重试、转入其他状态、重新进入来源状态，以及退出异常与取消。
+- PlayMode 筛选 `PooledPanelReusesInstanceWithoutReload` 和 `SaveService`，覆盖 100 次面板复用、刷新、关闭、清池、主档截断、主备均损坏和文件占用。
+- 在仓库根目录运行 `python3 Tools/ci/test_check_results.py`，对比两个检查器处理相同 NUnit 样本时的退出状态。定向测试不替代全量基线校验。
 
 ## 历史与发布验证
 

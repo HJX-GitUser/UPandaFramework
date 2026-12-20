@@ -98,7 +98,7 @@ public static class AppEntry
 ## 验证与源码维护
 
 - 在 Unity Test Runner 中运行 EditMode 与 PlayMode。部分 fixture 会临时创建资源、AB 或修改构建场景，完整测试适合在隔离宿主运行。 [测试入口](Tests/README.md)
-- CI 脚本在 `Tools/ci/`：EditMode/PlayMode、结果 XML 校验（0 用例或 `failed > 0` 返回非 0）与三平台构建；GitHub Actions 工作流见 `.github/workflows/ci.yml`。 [CI 说明](Tools/ci/README.md)
+- CI 脚本在 `Tools/ci/`：EditMode/PlayMode、结果 XML 校验（通过数须达到基线，失败、全跳过或不确定结果均拦截）与三平台构建；GitHub Actions 工作流见 `.github/workflows/ci.yml`。 [CI 说明](Tools/ci/README.md)
 - 优化计划与阶段性验证记录归档在框架外（维护者本地 `优化记录`，不随包发布）。Windows IL2CPP 与 WebGL 的历史探针来自隔离工程，Android 当轮完成 APK 构建。集成后在目标项目与设备上单独验收。
 - C# 与 Markdown 文件遵循仓库的编码和行尾配置。新增 Unity 资源或移动资源时保留正确的 `.meta`。运行时调用 UnityEditor API 要处于编辑器编译条件内。 [源码格式](.editorconfig)
 

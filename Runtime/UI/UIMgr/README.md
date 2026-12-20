@@ -86,7 +86,7 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 - 主动关闭或释放所属作用域会先从登记表移除面板，调用 `OnClose` 后销毁。加载中的请求关闭时会取消本地 CTS，等待者返回空；底层加载的迟到租约仍会归还。面板资源租约由实例销毁时归还，业务无需再手动卸载。外部直接销毁面板时也会清理记录并补调一次 `OnClose`。
 - `Shutdown()` 结束等待并销毁面板；当前实现会先对已打开面板调用 `OnClose()`，再销毁对象，单个面板回调异常会被隔离。
 - 默认隐藏的预制体会在绑定控件前被激活，确保 `Awake` 先完成控件缓存。`OnOpen` 内允许自关闭或重新打开；管理器会用记录身份复核，避免把已关闭实例当成功返回。`Awake/OnEnable` 阶段仍建议只做自身初始化，不要发起同路径打开/关闭。
-- 面板的 `Events`/`OpenEvents` 是 [`UIEventScope`](UIEventScope.cs)：`Listen`/`Subscribe`/`Add` 登记的事件在关闭/销毁时由 UIManager 统一释放；`AddCustomEventListener` 也走同一作用域。`BasePanel` 的控件缓存现在一次遍历完成，并支持 TMP_InputField、TMP_Dropdown、Scrollbar、ToggleGroup。
+- 面板的 `Events`/`OpenEvents` 是 [`UIEventScope`](UIEventScope.cs)：实例级控件监听和 `AddCustomEventListener` 使用 `Events`，入池保留，清池或销毁时释放。业务订阅在 `OnOpen` 中登记到 `OpenEvents`，关闭时释放，出池激活前创建新作用域。`OnRefresh` 沿用本次作用域，无需重复绑定。`BasePanel` 的控件缓存现在一次遍历完成，并支持 TMP_InputField、TMP_Dropdown、Scrollbar、ToggleGroup。
 
 ## 面板池与诊断
 

@@ -48,6 +48,15 @@ namespace UPandaGF
         {
             if (bytes == null || bytes.Length == 0 || bytes.Length > (kind == "replay" ? 128 * 1024 * 1024 : MaxFileBytes)) throw new InvalidDataException("数据长度无效");
             legacy = !IsVersioned(bytes);
+            // 仅归类内存解码中的截断。ReadFile 遇到的磁盘 IO 异常仍交给调用方处理。
+            try { return Decode(bytes, type, kind, legacy); }
+            catch (EndOfStreamException e)
+            {
+                throw new InvalidDataException("数据不完整，读取时已到达末尾。", e);
+            }
+        }
+        private static object Decode(byte[] bytes, Type type, string kind, bool legacy)
+        {
             if (legacy) return LegacyNrbfReader.Read(bytes, type, KnownTypes);
             using (var stream = new MemoryStream(bytes, false))
             using (var reader = new BinaryReader(stream, Utf8))

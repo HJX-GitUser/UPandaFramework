@@ -19,14 +19,20 @@ PlayMode 回归依赖宿主工程里的测试场景/资源（`LifecycleFixtures`
 | --- | --- |
 | `sync-package.ps1` / `.sh` | 把本包镜像到宿主工程 `Assets/upanda-framework`（排除 `.git`/`Library`/`Temp`/`Logs`/`obj`）。 |
 | `invoke-unity.ps1` | 内部使用的 Unity 批处理调用器：清锁、轮询退出标记、按进程树清理、输出退出码。 |
-| `run-tests.ps1` / `.sh` | 运行 EditMode 或 PlayMode，轮询结果 XML（避免 Unity 收尾挂死），然后调用结果校验；`-MinTotal`/`MIN_TOTAL` 可设用例数下限。 |
-| `check-test-results.ps1` / `.sh` | 解析 NUnit XML：`total == 0`、`failed > 0` 或少于 `--min` 基线都返回非 0。 |
+| `run-tests.ps1` / `.sh` | 运行 EditMode 或 PlayMode，轮询结果 XML（避免 Unity 收尾挂死），然后调用结果校验；`-MinTotal`/`MIN_TOTAL` 可设实际通过数下限。 |
+| `check-test-results.ps1` / `.sh` | 按 NUnit XML 判定每份报告，汇总通过数后检查基线。 |
 | `validate-ui-panels.ps1` / `.sh` | 调 `UPandaGF.GFEditor.UIPanelValidator.ValidateForCI` 校验 UI 面板配置；失败返回非 0。 |
 | `build-player.ps1` / `.sh` | 调 `FrameworkBuildPipeline.BuildFromCommandLine`，按目标校验产物是否存在。 |
 
 PowerShell 脚本执行策略受限时，用 `powershell -ExecutionPolicy Bypass -File ...` 运行。
 
 带 `-PackagePath` 时，`run-tests.ps1` / `build-player.ps1` 会在同步后先做一次 `-quit` 预热编译（`-SkipWarmup` 可关闭），避免 Unity 增量导入时序导致首轮编译漏文件。`invoke-unity.ps1` 会为含空格的工程/结果路径加引号，因此 `Framework Validation` 这类带空格的工程也可以直接批处理。
+
+## NUnit 结果判定
+
+每份报告的 `result` 必须是 `Passed`，`passed` 至少为 1，`failed` 与 `inconclusive` 都须为 0。计数必须完整且总数相符。目录中任何一份空报告、全跳过报告或无效 XML 都会导致失败。允许部分跳过，`-MinTotal` 和 `--min` 比较所有报告的通过数之和。例如，基线为 383 时，382 通过加 1 跳过会失败，383 通过加 1 跳过可通过。
+
+Bash 版需要 Python 3.7+，默认使用 `python3`，可用环境变量 `PYTHON` 指定解释器。PowerShell 版使用 .NET XML 解析器。安装 Bash、PowerShell 和 Python 后，在仓库根目录执行 `python3 Tools/ci/test_check_results.py` 可对两套检查器运行相同样本。
 
 ## 本地用法（Windows）
 
@@ -80,10 +86,10 @@ Tools/ci/build-player.sh Android /path/to/MyGame Build build-android.log
 工作流行为：
 
 1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用）；
-2. 矩阵跑 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 的 EditMode + PlayMode，并断言用例数不低于基线（EditMode 68、PlayMode 383）；EditMode 中的 `PackagePanelsPassValidation` 同时充当 UI 面板配置门禁；
+2. 矩阵跑 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 的 EditMode + PlayMode，并断言通过数不低于基线（EditMode 68、PlayMode 383）；EditMode 中的 `PackagePanelsPassValidation` 同时充当 UI 面板配置门禁；
 3. 对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
 4. 测试 XML 与构建日志作为 artifact 上传；
-5. 测试结果由 `check-test-results` 判定，0 个用例也失败。
+5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。
 
 > 未配置宿主仓库时，`test`/`build` 作业会在“检出宿主工程”一步失败并提示配置 `UNITY_PROJECT_REPOSITORY`；`package` 元数据校验仍可独立通过。
 

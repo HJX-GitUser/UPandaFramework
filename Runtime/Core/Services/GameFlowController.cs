@@ -8,8 +8,8 @@
  * 【关键语义】
  *   1) 切换串行化（SemaphoreSlim）：并发 GoToAsync 会排队，不会两个状态同时进门。
  *   2) CanEnter 拒绝时：抛异常且不离开当前状态（不会出现“旧状态已退出、新状态没进”）。
- *   3) EnterAsync 抛异常时：current 回滚到旧状态，Status = Failed，保留 CurrentStateId，
- *      由上层决定恢复到哪个状态。
+ *   3) ExitAsync 或 EnterAsync 失败时保留旧 Id，Status = Failed。
+ *      只有尚未成功退出的状态需要在下次切换或关闭时继续清理。
  *   4) 不要在 EnterAsync/ExitAsync 内部再调 GoToAsync —— 切换锁已被持有，会死锁。
  *
  * 【分工】StartupLifecycle 管“框架怎么起来”；本类管“游戏怎么玩”。
@@ -34,12 +34,12 @@ namespace UPandaGF
         private readonly SemaphoreSlim gate = new SemaphoreSlim(1, 1);
         /// <summary>装配时注入的服务集合，进入状态时通过 GameFlowContext 传给状态。</summary>
         private IGameServices services;
-        /// <summary>当前状态；StartAsync 前为 null。</summary>
-        private IGameState current;
+        /// <summary>已成功进入且尚未成功退出的实例。诊断用的旧 Id 不代表该实例仍然活动。</summary>
+        private IGameState active;
         private bool disposed;
 
-        /// <summary>当前状态 Id；未启动为 null。</summary>
-        public string CurrentStateId => current?.Id;
+        /// <summary>进入期间显示目标 Id，切换失败后恢复来源 Id，未启动为 null。</summary>
+        public string CurrentStateId { get; private set; }
         /// <summary>当前流程状态：Idle / Transitioning / Ready / Failed。</summary>
         public GameFlowStatus Status { get; private set; } = GameFlowStatus.Idle;
         /// <summary>状态成功切换后广播；监听者异常被逐个隔离。</summary>
@@ -58,13 +58,13 @@ namespace UPandaGF
         /// <summary>启动流程（只能调一次）。之后用 GoToAsync 切换。</summary>
         public Task StartAsync(string initialStateId, object payload = null, CancellationToken token = default)
         {
-            if (current != null) throw new InvalidOperationException("流程已启动，请使用 GoToAsync 切换。");
+            if (CurrentStateId != null) throw new InvalidOperationException("流程已启动，请使用 GoToAsync 切换。");
             return GoToAsync(initialStateId, payload, token);
         }
         /// <summary>
         /// 切换到目标状态。
         /// <para>执行顺序：排队 → 同状态直接返回 → CanEnter 守卫 → ExitAsync(旧) → EnterAsync(新) → Ready → Changed。</para>
-        /// <para>Enter 失败会回滚 current 并把 Status 置为 Failed（旧状态的对象已退出，需要上层决定恢复策略）。</para>
+        /// <para>切换失败保留来源 Id，已成功退出的状态不会再次退出。</para>
         /// </summary>
         public async Task GoToAsync(string stateId, object payload = null, CancellationToken token = default)
         {
@@ -75,19 +75,30 @@ namespace UPandaGF
             try
             {
                 // 已经是目标状态且处于 Ready：幂等返回（避免重复 Enter）
-                if (ReferenceEquals(current, next) && Status == GameFlowStatus.Ready) return;
+                if (ReferenceEquals(active, next) && Status == GameFlowStatus.Ready) return;
                 // 上下文里带“从哪来/到哪去/payload”，状态实现可据此做差异化处理
-                var context = new GameFlowContext(services, current?.Id, stateId, payload);
+                var context = new GameFlowContext(services, CurrentStateId, stateId, payload);
                 // 进入守卫：拒绝时直接抛，当前状态保持不变
                 if (!next.CanEnter(context, out string reason))
                     throw new InvalidOperationException($"流程状态 {stateId} 拒绝进入：{reason}");
                 Status = GameFlowStatus.Transitioning;
-                var previous = current;
-                // 先退出旧状态（旧状态自己负责停协程/放资源）
-                if (previous != null) await previous.ExitAsync(token);
-                current = next;
-                try { await next.EnterAsync(context, token); }
-                catch { current = previous; Status = GameFlowStatus.Failed; throw; }
+                try
+                {
+                    if (active != null)
+                    {
+                        await active.ExitAsync(token);
+                        active = null;
+                    }
+                    CurrentStateId = stateId;
+                    await next.EnterAsync(context, token);
+                    active = next;
+                }
+                catch
+                {
+                    CurrentStateId = context.From;
+                    Status = GameFlowStatus.Failed;
+                    throw;
+                }
                 Status = GameFlowStatus.Ready;
                 NotifyChanged(context);
             }
@@ -108,12 +119,13 @@ namespace UPandaGF
             await gate.WaitAsync();
             try
             {
-                if (current != null)
+                if (active != null)
                 {
-                    try { await current.ExitAsync(CancellationToken.None); }
+                    try { await active.ExitAsync(CancellationToken.None); }
                     catch (Exception e) { PLogger.LogError("[GameFlow] 退出状态异常：" + e); }
-                    current = null;
+                    active = null;
                 }
+                CurrentStateId = null;
                 Status = GameFlowStatus.Idle;
             }
             finally { gate.Release(); }
