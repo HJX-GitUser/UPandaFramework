@@ -30,6 +30,12 @@
 
 CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
 
+## 0.8.4 定向回归
+
+- EditMode 筛选 `LocalizationServiceTests`，验证并发初始化、单个等待者取消、末表返回时取消并重试、服务释放后的迟到结果。
+- PlayMode 筛选 `OutlinePlayModeTests` 和 `UICameraPipelineTests`，验证反复重建、材质和相机深度。在 URP 宿主验证模板与外扩两个渲染器。
+- PlayMode 筛选 `UIPhase2LayerStackTests` 和 `P1RootCompositionTests`，验证模态层先后打开时的回调顺序和低内存事件。编辑器用例通过反射只调用测试根节点的订阅，避免向其他插件广播。升级 Unity 时应核对该事件的私有字段名称。
+
 ## 0.8.3 定向回归
 
 - EditMode 筛选 `GameFlow_`，覆盖进入失败后关闭、重试、转入其他状态、重新进入来源状态，以及退出异常与取消。

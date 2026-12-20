@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -6,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 using UPandaGF;
 
 namespace UPandaGF.Tests
@@ -159,6 +161,98 @@ namespace UPandaGF.Tests
             Assert.AreEqual("你好", service.Get("hello"));
         }
 
+        [UnityTest]
+        public IEnumerator ConcurrentLoadsReadOnceAndNotifyOnce()
+        {
+            var source = SourceWithBoth();
+            var pending = source.DelayLastTable();
+            using (var service = Create(source))
+            {
+                int loaded = 0;
+                service.Loaded += () => loaded++;
+                var first = service.LoadAsync();
+                var second = service.LoadAsync();
+                pending.SetResult(TableJson("zh-Hans", ("hello", "你好")));
+                yield return WaitFor(Task.WhenAll(first, second));
+                Assert.AreEqual(1, source.CatalogReads);
+                Assert.AreEqual(1, loaded);
+                Assert.AreEqual(2, service.Locales.Count);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CancelingWaiterDoesNotCancelFirstLoad()
+        {
+            var source = SourceWithBoth();
+            var pending = source.DelayLastTable();
+            using (var service = Create(source))
+            using (var cancel = new CancellationTokenSource())
+            {
+                var first = service.LoadAsync();
+                var waiter = service.LoadAsync(cancel.Token);
+                cancel.Cancel();
+                yield return WaitFor(waiter);
+                Assert.IsTrue(waiter.IsCanceled);
+                Assert.IsFalse(first.IsCompleted);
+                Assert.IsEmpty(service.Locales);
+                pending.SetResult(TableJson("zh-Hans", ("hello", "你好")));
+                yield return WaitFor(first);
+                Assert.IsTrue(service.IsLoaded);
+                Assert.AreEqual(1, source.CatalogReads);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CancellationDuringLastTableAllowsCleanRetry()
+        {
+            var source = SourceWithBoth();
+            var pending = source.DelayLastTable();
+            using (var service = Create(source))
+            using (var cancel = new CancellationTokenSource())
+            {
+                int loaded = 0;
+                service.Loaded += () => loaded++;
+                var first = service.LoadAsync(cancel.Token);
+                cancel.Cancel();
+                // 模拟不支持中途取消的资源后端，最后一份表仍然返回。
+                pending.SetResult(TableJson("zh-Hans", ("hello", "过期")));
+                yield return WaitFor(first);
+                Assert.IsTrue(first.IsCanceled);
+                Assert.IsFalse(service.IsLoaded);
+                Assert.IsEmpty(service.Locales);
+                Assert.AreEqual(0, loaded);
+                yield return WaitFor(service.LoadAsync());
+                Assert.AreEqual(2, service.Locales.Count);
+                Assert.AreEqual(1, loaded);
+                Assert.IsTrue(service.SetLocale("zh-Hans"));
+                Assert.AreEqual("你好", service.Get("hello"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DisposeIgnoresLateTable()
+        {
+            var source = SourceWithBoth();
+            var pending = source.DelayLastTable();
+            var service = Create(source);
+            var loading = service.LoadAsync();
+            service.Dispose();
+            pending.SetResult(TableJson("zh-Hans", ("hello", "迟到")));
+            yield return WaitFor(loading);
+            Assert.IsFalse(service.IsLoaded);
+            Assert.IsEmpty(service.Locales);
+            settings.Set("language.ui", "zh-Hans");
+            Assert.IsFalse(service.HasKey("hello"));
+        }
+
+        private static IEnumerator WaitFor(Task task)
+        {
+            float deadline = Time.realtimeSinceStartup + 5f;
+            while (!task.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(task.IsCompleted, "本地化加载未结束");
+            if (task.IsFaulted) throw task.Exception;
+        }
+
         private LocalizationService Create(FakeSource source)
         {
             return new LocalizationService(source, settings, new LocalizationSettings(), null);
@@ -200,6 +294,12 @@ namespace UPandaGF.Tests
 
         private sealed class FakeSource : ILocalizationAssetSource
         {
+            public int CatalogReads;
+            private TaskCompletionSource<string> pending;
+
+            // 服务按语言代码排序，en 已加载时让 zh-Hans 暂停。
+            public TaskCompletionSource<string> DelayLastTable() => pending = new TaskCompletionSource<string>();
+
             private readonly Dictionary<string, string> files = new Dictionary<string, string>(StringComparer.Ordinal);
 
             public void Set(string path, string text) { files[path] = text; }
@@ -207,6 +307,9 @@ namespace UPandaGF.Tests
             public Task<string> LoadTextAsync(string path, AssetLoadMethod method, CancellationToken token)
             {
                 token.ThrowIfCancellationRequested();
+                if (path == "Localization/catalog") CatalogReads++;
+                if (path == "Localization/zh-Hans" && pending != null && !pending.Task.IsCompleted)
+                    return pending.Task;
                 return Task.FromResult(files.TryGetValue(path, out string value) ? value : null);
             }
         }

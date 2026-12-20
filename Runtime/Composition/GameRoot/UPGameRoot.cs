@@ -251,6 +251,7 @@ namespace UPandaGF
         {
             IsInited = false;
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            Application.lowMemory -= OnApplicationLowMemory;
             contentUpdate?.Cancel();
             return lifecycle?.ShutdownAsync() ?? Task.CompletedTask;
         }
@@ -345,6 +346,8 @@ namespace UPandaGF
             IsInitFailed = false;
             IsInited = true;
             SceneManager.sceneLoaded += OnSceneLoaded;
+            // 低内存通过 Unity 静态事件分发，必须与根节点关闭时的退订配对。
+            Application.lowMemory += OnApplicationLowMemory;
             for (int i = 0; i < SceneManager.sceneCount; i++) BindScene(SceneManager.GetSceneAt(i));
             long startupMs = 0;
             if (lifecycle?.Metrics != null)

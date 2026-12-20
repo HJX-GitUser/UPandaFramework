@@ -2,7 +2,7 @@
  * AppLifecycleService —— 应用级生命周期事件中枢
  *
  * 【职责】
- *   把 Unity 的 OnApplicationPause / OnApplicationFocus / OnLowMemory / OnApplicationQuit
+ *   把 Unity 的 OnApplicationPause / OnApplicationFocus / Application.lowMemory / OnApplicationQuit
  *   收敛成 4 个 C# 事件，业务侧只订阅事件，不必各自实现一遍 Unity 回调。
  *
  * 【为什么需要】

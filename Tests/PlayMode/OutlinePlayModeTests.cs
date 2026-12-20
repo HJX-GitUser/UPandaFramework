@@ -50,7 +50,22 @@ namespace UPandaGF.Tests
             Assert.That(proxyMesh.HasVertexAttribute(VertexAttribute.TexCoord3), Is.False,
                 "平滑法线写进 NORMAL，不再占用 UV3");
             Assert.That(proxy.sharedMaterials.Length, Is.EqualTo(1));
-            Assert.That(proxy.sharedMaterial.shader.name, Is.EqualTo(OutLine.ShaderName));
+            // URP 的模板与外扩分两次绘制。两份材质必须共用几何，并先写模板再描边。
+            if (UICameraPipeline.Detect() == UIRenderPipelineKind.Universal)
+            {
+                Renderer fill = FindFill(proxy);
+                Assert.AreEqual("UPandaGF/OutLine/OutlineMask", proxy.sharedMaterial.shader.name);
+                Assert.AreEqual("UPandaGF/OutLine/OutlineFill", fill.sharedMaterial.shader.name);
+                Assert.Less(proxy.sharedMaterial.renderQueue, fill.sharedMaterial.renderQueue);
+                Assert.AreSame(proxyMesh, fill.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreEqual(1, fill.sharedMaterials.Length);
+            }
+            else
+            {
+                string shader = UICameraPipeline.Detect() == UIRenderPipelineKind.HighDefinition
+                    ? OutLine.HDRPShaderName : OutLine.ShaderName;
+                Assert.AreEqual(shader, proxy.sharedMaterial.shader.name);
+            }
         }
 
         [UnityTest]
@@ -91,8 +106,27 @@ namespace UPandaGF.Tests
 
             Assert.That(proxy.sharedMaterial.GetFloat("_MaskZTest"),
                 Is.EqualTo((float)CompareFunction.LessEqual));
-            Assert.That(proxy.sharedMaterial.GetFloat("_FillZTest"),
+            Renderer fill = FindFill(proxy);
+            fill.GetPropertyBlock(block);
+            Assert.AreEqual(0f, block.GetFloat("_OutlineWidth"));
+            Assert.That(fill.sharedMaterial.GetFloat("_FillZTest"),
                 Is.EqualTo((float)CompareFunction.Greater));
+        }
+
+        [UnityTest]
+        public IEnumerator RefreshTargetsNeverBindsProxyChildren()
+        {
+            MeshRenderer source = CreateRenderer(CreateMesh());
+            var outline = source.gameObject.AddComponent<OutLine>();
+            var proxy = FindProxy(source);
+            for (int i = 0; i < 5; i++)
+            {
+                outline.RefreshTargets();
+                Assert.AreEqual(1, outline.TargetCount, "模板和外扩代理都不能成为新的描边来源");
+                Assert.AreSame(proxy, FindProxy(source));
+                Assert.AreEqual(1, source.GetComponentsInChildren<OutlineProxy>(true).Length);
+                yield return null;
+            }
         }
 
         [UnityTest]
@@ -276,6 +310,14 @@ namespace UPandaGF.Tests
             yield return null;
             yield return null;
             Assert.That(FindProxy(renderer), Is.Not.Null, "重新激活后应重新挂上代理");
+        }
+
+        private static Renderer FindFill(Renderer proxy)
+        {
+            if (UICameraPipeline.Detect() != UIRenderPipelineKind.Universal) return proxy;
+            Transform fill = proxy.transform.Find("Fill");
+            Assert.IsNotNull(fill);
+            return fill.GetComponent<Renderer>();
         }
 
         private static Renderer FindProxy(Renderer source)

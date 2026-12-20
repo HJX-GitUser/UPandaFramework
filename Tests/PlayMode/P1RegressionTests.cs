@@ -637,6 +637,18 @@ public class P1TestConsumer : MonoBehaviour, IGameServicesConsumer
 }
 public class P1RootCompositionTests
 {
+#if UNITY_EDITOR
+    // 仅调用属于测试根节点的事件处理器，不向编辑器和其他插件发出全局低内存信号。
+    private static Delegate[] LowMemoryHandlers(UPGameRoot root)
+    {
+        var field = typeof(Application).GetField("lowMemory", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.IsNotNull(field, "请核对当前 Unity 的 Application.lowMemory 事件实现");
+        var callbacks = field.GetValue(null) as Delegate;
+        return callbacks == null ? Array.Empty<Delegate>() :
+            callbacks.GetInvocationList().Where(handler => ReferenceEquals(handler.Target, root)).ToArray();
+    }
+#endif
+
     [UnityTest] public IEnumerator RootInjectsConsumerFreezesConfigAndShutdownRestoresPause()
     {
         string directory = Path.Combine(Application.streamingAssetsPath, "Data"); Directory.CreateDirectory(directory);
@@ -652,6 +664,15 @@ public class P1RootCompositionTests
         {
             var start = root.WaitUntilReadyAsync(); yield return P1TestWait.For(start); Assert.IsFalse(start.IsFaulted, start.Exception?.ToString());
             Assert.AreSame(root.Services, consumer.Services); Assert.IsNotNull(root.Services.Audio); Assert.IsNotNull(root.Services.Saves);
+#if UNITY_EDITOR
+            int alerts = 0;
+            root.Services.AppLifecycle.LowMemory += () => alerts++;
+            yield return P1TestWait.For(root.WaitUntilReadyAsync());
+            var handlers = LowMemoryHandlers(root);
+            Assert.AreEqual(1, handlers.Length, "重复等待就绪不能重复订阅");
+            handlers[0].DynamicInvoke();
+            Assert.AreEqual(1, alerts);
+#endif
             Assert.IsNotNull(root.Services.Http); Assert.IsNotNull(root.Services.Pools); Assert.IsNotNull(root.Services.Log);
             var snapshot = root.Config; snapshot.remoteURL = "https://changed.invalid"; snapshot.inputBindings[0].action = "Changed";
             Assert.AreNotEqual(snapshot.remoteURL, root.Config.remoteURL); Assert.AreEqual("MoveVertical", root.Config.inputBindings[0].action);
@@ -661,6 +682,11 @@ public class P1RootCompositionTests
             menu.Open(); Object.DestroyImmediate(menuObject); Assert.IsFalse(root.Services.Pause.IsPaused);
             var sceneScope = root.Services.Scenes.GetScope(consumerObject.scene); var heldPause = sceneScope.Own(root.Services.Pause.Pause());
             var stop = root.ShutdownAsync(); yield return P1TestWait.For(stop); Assert.IsFalse(stop.IsFaulted, stop.Exception?.ToString());
+#if UNITY_EDITOR
+            Assert.IsEmpty(LowMemoryHandlers(root));
+            handlers[0].DynamicInvoke();
+            Assert.AreEqual(1, alerts, "关闭后不再转发迟到通知");
+#endif
             yield return null;
             Assert.IsNull(UnityEngine.Object.FindObjectOfType<HttpManager>());   // 容器创建的 HTTP 宿主随关闭销毁
             Assert.IsTrue(sceneScope.IsDisposed); Assert.AreEqual(previousScale, Time.timeScale); Assert.AreEqual(previousAudio, AudioListener.pause);

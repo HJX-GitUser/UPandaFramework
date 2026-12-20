@@ -8,7 +8,7 @@ OutLine 为模型添加选中提示、交互高亮和遮挡剪影。当前版本
 
 1. 在模型根对象添加 `OutLine` 组件。组件会收集自身与子级中启用的 `MeshRenderer`、`SkinnedMeshRenderer`（包含未激活的子物体）。
 2. 在 Inspector 设置模式、颜色和宽度。关闭 `Can Flash` 显示常亮轮廓。
-3. 用 `outline.enabled` 开关高亮。禁用时整块代理被销毁，业务对象的网格与材质保持原样。
+3. 用 `outline.enabled` 开关高亮。禁用时回收代理，业务对象的网格与材质保持原样。
 
 运行时类型是 `UPandaGF.Gameplay.OutLine`，脚本与 Shader 沿用 0.6.0 的 GUID，已有场景和预制体不需要重新绑定。描边模式保留原有的 0–4 序列化数值。
 
@@ -84,7 +84,7 @@ public class SelectionHighlight : MonoBehaviour
 - Built-in：每个参与描边的 Renderer 增加一个代理对象（内部两个 Pass）；URP：增加两个代理对象（模板 + 描边，各一个 Pass）。代理不投影、不接收光照探针、不产生运动矢量。
 - 代理对象来自对象池（URP 下模板与描边两个 Renderer 作为同一个池对象进出；`Mesh` 与 `Skinned` 各缓存一份，每类上限 64）：频繁开关高亮只做重新挂接与属性刷新，不再反复创建/销毁 GameObject；池根节点隐藏且不随场景保存或卸载。
 - 目标整体停用或销毁时，代理会被直接销毁而不是搬回池（Unity 不允许在父物体激活/停用过程中 `SetParent`）；挂接被拒绝时会在下一帧自动重试。
-- 层级变化时按「来源 Renderer + 网格」匹配旧绑定，未受影响的代理直接复用，只有新增/换网格的目标才创建代理。
+- 层级变化时按「来源 Renderer + 网格」匹配旧绑定，未受影响的代理直接复用，只有新增/换网格的目标才创建代理。扫描会排除 `OutlineProxy` 根节点及其子树，URP 的 `Fill` 不会计入 `TargetCount`。
 - 组件的 **Reveal Proxy In Hierarchy** 可让代理显示在 Hierarchy 中，便于排查；只影响显隐，不影响渲染。
 - 蒙皮网格的代理与源共用骨骼，表情权重逐帧同步，因此变形动画下描边与模型保持一致。
 - 静态合批的 Renderer 会跳过（外扩依赖对象空间法线，合批会破坏它）。请在 Static 设置里清除 **Batching Static**。

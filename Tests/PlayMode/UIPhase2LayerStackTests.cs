@@ -22,10 +22,11 @@ namespace UPandaGF.Tests
     {
         public int Paused;
         public int Resumed;
-        public override void OnOpen(object panelArg = null) { }
+        public readonly List<string> Calls = new List<string>();
+        public override void OnOpen(object panelArg = null) { Calls.Add("Open"); }
         public override void OnClose() { }
-        public override void OnPause() { Paused++; }
-        public override void OnResume() { Resumed++; }
+        public override void OnPause() { Paused++; Calls.Add("Pause"); }
+        public override void OnResume() { Resumed++; Calls.Add("Resume"); }
     }
 
     [UILoadInfo(E_UI_Layer.Popup, AssetLoadMethod.Resources, "UI/Phase2Popup",
@@ -269,6 +270,27 @@ namespace UPandaGF.Tests
             Assert.IsNull(ui.GetPanel<Phase2MainPanel>());
             Assert.IsNotNull(ui.GetPanel<Phase2BackgroundPanel>());
             Assert.IsNotNull(ui.GetPanel<Phase2GuidePanel>());
+        }
+
+        [UnityTest]
+        public IEnumerator ModalAlreadyOpenPausesNewLowerPanelAfterOnOpen()
+        {
+            var popup = ui.OpenAsync<Phase2PopupPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(popup);
+            var main = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(main);
+            var panel = main.Result.Panel;
+            var group = panel.GetComponent<CanvasGroup>();
+            CollectionAssert.AreEqual(new[] { "Open", "Pause" }, panel.Calls);
+            Assert.IsFalse(group.interactable);
+            Assert.IsFalse(group.blocksRaycasts);
+            yield return Wait(ui.OpenAsync<Phase2MainPanel>());
+            yield return Wait(popup.Result.CloseAsync());
+            CollectionAssert.AreEqual(new[] { "Open", "Pause", "Resume" }, panel.Calls);
+            Assert.IsTrue(group.interactable);
+            Assert.IsTrue(group.blocksRaycasts);
         }
 
         [UnityTest]

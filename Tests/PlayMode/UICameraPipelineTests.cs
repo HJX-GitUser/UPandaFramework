@@ -105,6 +105,12 @@ namespace UPandaGF.Tests
                 Assert.AreSame(sceneCamera, manager.uiCamera);
                 Assert.AreSame(sceneCamera, manager.uiCanvas.worldCamera);
                 Assert.GreaterOrEqual(sceneCamera.depth, UICameraPipeline.DefaultDepth);
+                sceneCamera.depth = 35f;
+                manager.RefreshCameraStack();
+                Assert.AreEqual(35f, sceneCamera.depth, "重新适配不能降低业务设置的相机深度");
+                sceneCamera.depth = -5f;
+                manager.ResetCamera(sceneCamera);
+                Assert.GreaterOrEqual(sceneCamera.depth, UICameraPipeline.DefaultDepth);
             }
             finally
             {

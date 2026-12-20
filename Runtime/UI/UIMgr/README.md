@@ -76,7 +76,7 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 
 - `OpenAsync<T>` 返回 [`UIPanelHandle<T>`](UIPanelHandle.cs)；`handle.CloseAsync()` 只关闭该代次的面板，旧句柄不会误关重开的新实例。
 - `GetOpenPanels()` 按层与同层顺序返回快照；`CloseTop(layer)` 关闭指定层栈顶；`CloseAll(layer?)` 关闭全部/指定层。
-- 模态面板会调用下方未暂停面板的 `OnPause`，并把它们的 CanvasGroup 设为不可交互/不拦截射线；关闭后恢复并调用 `OnResume`。
+- 模态面板会调用下方未暂停面板的 `OnPause`，并把它们的 CanvasGroup 设为不可交互/不拦截射线；关闭后恢复并调用 `OnResume`。若模态层先打开，底层新面板从入栈起阻断交互，等 `OnOpen` 成功返回后才按最终遮挡状态通知 `OnPause`。
 - `HandleBack()` 只处理栈顶可关闭面板；顶层面板 `closeOnBack=false` 时会拦截，不会越过它关闭下层。Toast 不参与返回栈。
 - `ShowToastAsync<T>(arg, duration)` 要求面板声明 `E_UI_Layer.Toast`，返回后按 duration 自动关闭。
 
@@ -153,7 +153,7 @@ if (services.Input.GetButtonDown("Cancel", "UI")) navigator.Cancel();
 
 - `UIManager` 在创建或接收 UI 相机后自动调用 [`UICameraPipeline`](UICameraPipeline.cs) 协商相机关系：
   - **Built-in**：保证 `depth >= 10`，保持 Canvas 的 `ScreenSpaceCamera`。
-  - **URP（方案 B）**：若场景存在 `Camera.main`，把 UI 相机设为 `Overlay` 并加入主相机的 Camera Stack，关闭 UI 相机的后处理；主相机保持 `Base`。主相机尚未加载时先回退 Base，随后在 `SceneManager.sceneLoaded`、管线切换或手动 `RefreshCameraStack()` 时重试。
+  - **URP（方案 B）**：注册或重新适配时将 UI 相机的 `depth` 提升到至少 `UICameraPipeline.DefaultDepth`，保留更高值。若场景存在 `Camera.main`，把 UI 相机设为 `Overlay` 并加入主相机的 Camera Stack，关闭 UI 相机的后处理；主相机保持 `Base`。主相机尚未加载时先回退 Base，随后在 `SceneManager.sceneLoaded`、管线切换或手动 `RefreshCameraStack()` 时重试。
   - **HDRP**：反射追加 `HDAdditionalCameraData` 并开启 `clearDepth`。
 - 不引用 URP/HDRP 程序集：未安装对应管线时只记录一次警告，Built-in 工程照常工作。`RenderPipelineManager.activeRenderPipelineTypeChanged` 会在运行时切换 SRP 后重新适配，无需重建 Canvas。
 - `UICameraPipeline.Detect()` 返回 `BuiltIn`/`Universal`/`HighDefinition`/`Unknown`；`ConfigureOverlay`/`RemoveFromStack`/`MakeBase` 可供自定义相机流程使用。`UIManager.UiCameraStackOwner` 可查询当前持有 UI 相机的主相机。

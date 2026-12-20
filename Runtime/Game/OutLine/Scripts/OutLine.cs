@@ -260,7 +260,7 @@ namespace UPandaGF.Gameplay
                 for (int i = 0; i < scanned.Count; i++)
                 {
                     Renderer renderer = scanned[i];
-                    if (renderer == null || renderer.GetComponent<OutlineProxy>() != null)
+                    if (renderer == null)
                     {
                         continue;
                     }
@@ -347,6 +347,12 @@ namespace UPandaGF.Gameplay
         {
             for (Transform node = renderer.transform; node != null; node = node.parent)
             {
+                // URP 的 Fill 在代理根节点之下。沿现有归属检查排除整棵代理子树，
+                // 避免刷新时把外扩网格再次作为业务目标绑定。
+                if (node.TryGetComponent<OutlineProxy>(out _))
+                {
+                    return false;
+                }
                 if (node == transform)
                 {
                     return true;

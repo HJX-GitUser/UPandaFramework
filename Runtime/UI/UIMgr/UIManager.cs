@@ -67,6 +67,7 @@ namespace UPandaGF
             public bool pauseGame;
             public bool closeOnBack;
             public bool pool;
+            public bool openCompleted;
             public bool paused;
             public CanvasGroup group;
             public bool initialInteractable;
@@ -448,6 +449,9 @@ namespace UPandaGF
             UIRenderPipelineKind kind = UICameraPipeline.Detect();
             if (kind == UIRenderPipelineKind.Universal)
             {
+                // URP 的 Overlay 和 Base 分支都会提前返回，外部注册的相机也需满足最低深度。
+                if (uiCamera.depth < UICameraPipeline.DefaultDepth)
+                    uiCamera.depth = UICameraPipeline.DefaultDepth;
                 Camera main = Camera.main;
                 if (main != null && main != uiCamera && main.isActiveAndEnabled)
                 {
@@ -1136,6 +1140,13 @@ namespace UPandaGF
                 try
                 {
                     panel.OnOpen(pending.panelArg);
+                    // 已有模态层时先阻断射线，等面板完成初始化再通知最终的遮挡状态。
+                    // OnOpen 可能自行关闭面板，或在回调中开关其他弹窗。
+                    if (IsCurrent(record) && record.state == PanelState.Open)
+                    {
+                        record.openCompleted = true;
+                        if (record.paused) NotifyPauseChanged(record);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -1588,10 +1599,15 @@ namespace UPandaGF
                 record.group.blocksRaycasts = paused ? false : record.initialBlocksRaycasts;
             }
 
+            if (record.openCompleted) NotifyPauseChanged(record);
+        }
+
+        private void NotifyPauseChanged(PanelRecord record)
+        {
             if (record.panel == null) return;
             try
             {
-                if (paused) record.panel.OnPause();
+                if (record.paused) record.panel.OnPause();
                 else record.panel.OnResume();
             }
             catch (Exception e) { log.LogException(e); }

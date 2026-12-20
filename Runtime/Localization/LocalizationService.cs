@@ -22,12 +22,14 @@ namespace UPandaGF
             public string OverrideTable;
             public AssetLoadMethod BaseMethod;
             public AssetLoadMethod OverrideMethod;
+            public Dictionary<string, string> Entries;
         }
 
         private readonly ILocalizationAssetSource source;
         private readonly ISettingsService settings;
         private readonly LocalizationSettings options;
         private readonly ILogService log;
+        private readonly SemaphoreSlim loadGate = new SemaphoreSlim(1, 1);
 
         private readonly Dictionary<string, Dictionary<string, string>> tables =
             new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
@@ -69,8 +71,18 @@ namespace UPandaGF
         public async Task LoadAsync(CancellationToken token = default)
         {
             if (loaded || disposed) return;
-            token.ThrowIfCancellationRequested();
+            // 重复调用只等待当前加载。等待者可以单独取消，首个调用取消后由下一位重新加载。
+            await loadGate.WaitAsync(token);
+            try
+            {
+                if (loaded || disposed) return;
+                await LoadCoreAsync(token);
+            }
+            finally { loadGate.Release(); }
+        }
 
+        private async Task LoadCoreAsync(CancellationToken token)
+        {
             try
             {
                 LocalizationCatalog builtIn = null;
@@ -78,6 +90,7 @@ namespace UPandaGF
                 {
                     string text = await source.LoadTextAsync(options.builtInCatalogPath, AssetLoadMethod.Resources, token);
                     token.ThrowIfCancellationRequested();
+                    if (disposed) return;
                     builtIn = LocalizationCatalog.FromJson(text);
                     if (builtIn == null && log != null)
                         log.Warning("[Localization] 内置 catalog 缺失或损坏：" + options.builtInCatalogPath);
@@ -86,8 +99,8 @@ namespace UPandaGF
                 builtIn.EnsureDefaults();
 
                 var runtime = new Dictionary<string, LocaleRuntime>(StringComparer.OrdinalIgnoreCase);
-                defaultLocale = builtIn.defaultLocale;
-                fallbackLocale = builtIn.fallbackLocale;
+                string nextDefault = builtIn.defaultLocale;
+                string nextFallback = builtIn.fallbackLocale;
                 MergeCatalog(builtIn, runtime, false);
 
                 if (!string.IsNullOrWhiteSpace(options.projectCatalogPath))
@@ -95,6 +108,7 @@ namespace UPandaGF
                     string projectText = await source.LoadTextAsync(
                         options.projectCatalogPath, options.projectLoadMethod, token);
                     token.ThrowIfCancellationRequested();
+                    if (disposed) return;
                     LocalizationCatalog project = LocalizationCatalog.FromJson(projectText);
                     if (project == null)
                     {
@@ -102,13 +116,33 @@ namespace UPandaGF
                     }
                     else
                     {
-                        if (!string.IsNullOrWhiteSpace(project.defaultLocale)) defaultLocale = project.defaultLocale;
-                        if (!string.IsNullOrWhiteSpace(project.fallbackLocale)) fallbackLocale = project.fallbackLocale;
+                        if (!string.IsNullOrWhiteSpace(project.defaultLocale)) nextDefault = project.defaultLocale;
+                        if (!string.IsNullOrWhiteSpace(project.fallbackLocale)) nextFallback = project.fallbackLocale;
                         MergeCatalog(project, runtime, true);
                     }
                 }
 
-                await LoadTablesAsync(runtime, token);
+                // 表和语言别名只在全部读取完成后发布，取消或释放时不留下半份目录。
+                var codes = new List<string>(runtime.Keys);
+                codes.Sort(StringComparer.OrdinalIgnoreCase);
+                foreach (string code in codes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await LoadTableAsync(runtime[code], token);
+                    if (disposed) return;
+                }
+                token.ThrowIfCancellationRequested();
+                defaultLocale = nextDefault;
+                fallbackLocale = nextFallback;
+                // 同一语言有多个地区时，短别名沿用目录中的注册顺序。
+                foreach (string code in runtime.Keys) RegisterAlias(code);
+                foreach (string code in codes)
+                {
+                    LocaleRuntime locale = runtime[code];
+                    if (locale.Entries.Count == 0) continue;
+                    tables[code] = locale.Entries;
+                    locales.Add(new LocaleInfo(code, locale.DisplayName, locale.BaseTable, locale.OverrideTable));
+                }
                 if (locales.Count == 0 && log != null)
                     log.Warning("[Localization] 没有加载到任何语言表，将使用 key / 代码兜底。");
 
@@ -120,6 +154,8 @@ namespace UPandaGF
             catch (OperationCanceledException) { throw; }
             catch (Exception exception)
             {
+                if (disposed) return;
+                token.ThrowIfCancellationRequested();
                 loaded = true;
                 if (log != null) log.Error("[Localization] 初始化失败，使用兜底：" + exception.Message);
                 LoadFailed?.Invoke(exception.Message);
@@ -147,7 +183,6 @@ namespace UPandaGF
                         OverrideMethod = options.projectLoadMethod
                     };
                     runtime[code] = locale;
-                    RegisterAlias(code);
                     continue;
                 }
 
@@ -169,30 +204,22 @@ namespace UPandaGF
             }
         }
 
-        private async Task LoadTablesAsync(Dictionary<string, LocaleRuntime> runtime, CancellationToken token)
+        private async Task LoadTableAsync(LocaleRuntime locale, CancellationToken token)
         {
-            var codes = new List<string>(runtime.Keys);
-            codes.Sort(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < codes.Count; i++)
+            locale.Entries = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(locale.BaseTable))
             {
+                string text = await source.LoadTextAsync(locale.BaseTable, locale.BaseMethod, token);
                 token.ThrowIfCancellationRequested();
-                LocaleRuntime locale = runtime[codes[i]];
-                var table = new Dictionary<string, string>(StringComparer.Ordinal);
-
-                if (!string.IsNullOrWhiteSpace(locale.BaseTable))
-                {
-                    string text = await source.LoadTextAsync(locale.BaseTable, locale.BaseMethod, token);
-                    ReadTable(text, locale.Code, table);
-                }
-                if (!string.IsNullOrWhiteSpace(locale.OverrideTable))
-                {
-                    string text = await source.LoadTextAsync(locale.OverrideTable, locale.OverrideMethod, token);
-                    ReadTable(text, locale.Code, table);
-                }
-
-                if (table.Count == 0) continue;
-                tables[locale.Code] = table;
-                locales.Add(new LocaleInfo(locale.Code, locale.DisplayName, locale.BaseTable, locale.OverrideTable));
+                if (disposed) return;
+                ReadTable(text, locale.Code, locale.Entries);
+            }
+            if (!string.IsNullOrWhiteSpace(locale.OverrideTable))
+            {
+                string text = await source.LoadTextAsync(locale.OverrideTable, locale.OverrideMethod, token);
+                token.ThrowIfCancellationRequested();
+                if (disposed) return;
+                ReadTable(text, locale.Code, locale.Entries);
             }
         }
 
@@ -425,6 +452,7 @@ namespace UPandaGF
             LoadFailed = null;
             tables.Clear();
             locales.Clear();
+            aliases.Clear();
         }
     }
 }

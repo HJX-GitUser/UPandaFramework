@@ -47,6 +47,8 @@ Catalog：
 - 内置表固定在包内 Resources；项目覆盖表由 `UPGameRootConfig.localization.projectCatalogPath` 指定。
 - 项目 catalog 对已有语言填 `overrideTable`（只覆盖部分 key），新语言填 `table`（项目表路径）。
 - 表加载后立即归还 `TextAsset`，运行时只保留字典。
+- 在主线程调用 `LoadAsync`。并发调用排队等待，首次成功后沿用同一份语言表，`Loaded` 和设置订阅各执行一次。取消等待者不会中断当前加载。
+- 首次加载取消时丢弃暂存的语言表，下一次调用可重试。全部读取结束后才发布语言列表，服务释放后不会用迟到的结果恢复订阅。
 
 ## 接入
 
