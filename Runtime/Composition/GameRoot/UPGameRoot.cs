@@ -194,7 +194,15 @@ namespace UPandaGF
                     if (!sourcesLoadMgr.IsInitialized) throw new InvalidOperationException("资源系统初始化失败，框架未就绪。");
                 }, () => { sourcesLoadMgr?.Shutdown(); return Task.CompletedTask; });
                 lifecycle.Add("Services", ct => {
-                    services = new GameServices(ResourcesLoader.Instance, sourcesLoadMgr, runtimeConfig, Path.Combine(Application.persistentDataPath, "Saves"));
+                    // 安装器只作用于当前根节点。先完整收集再构造，安装失败时由启动链回滚前置步骤。
+                    var registrations = new GameServiceRegistry();
+                    foreach (var component in GetComponents<MonoBehaviour>())
+                    {
+                        if (component != null && component.isActiveAndEnabled && component is IGameServiceInstaller installer)
+                            installer.Install(registrations);
+                    }
+                    services = new GameServices(ResourcesLoader.Instance, sourcesLoadMgr, runtimeConfig,
+                        Path.Combine(Application.persistentDataPath, "Saves"), registrations);
                     sourcesLoadMgr.ConfigureScenes(services.Scenes);
                     return Task.CompletedTask;
                 }, async () => {

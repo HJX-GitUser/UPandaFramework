@@ -13,6 +13,8 @@ namespace UPandaGF.Tests
     [UILoadInfo(E_UI_Layer.Background, AssetLoadMethod.Resources, "UI/Phase2Background")]
     public class Phase2BackgroundPanel : BasePanel
     {
+        public Action WhenPaused;
+        public override void OnPause() { WhenPaused?.Invoke(); }
         public override void OnOpen(object panelArg = null) { }
         public override void OnClose() { }
     }
@@ -270,6 +272,80 @@ namespace UPandaGF.Tests
             Assert.IsNull(ui.GetPanel<Phase2MainPanel>());
             Assert.IsNotNull(ui.GetPanel<Phase2BackgroundPanel>());
             Assert.IsNotNull(ui.GetPanel<Phase2GuidePanel>());
+        }
+
+        [UnityTest]
+        public IEnumerator ClosingModalInsidePauseDoesNotBlockRemainingPanels()
+        {
+            var background = ui.OpenAsync<Phase2BackgroundPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(background);
+            var main = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(main);
+
+            // 暂停回调同步改变层栈，外层刷新不得继续使用已失效的遮挡顺序。
+            background.Result.Panel.WhenPaused = () => ui.ClosePanel(typeof(Phase2PopupPanel));
+            var popup = ui.OpenAsync<Phase2PopupPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(popup);
+            Assert.IsNull(popup.Result);
+            Assert.IsNull(ui.GetPanel<Phase2PopupPanel>());
+            Assert.AreEqual(0, main.Result.Panel.Paused);
+            Assert.IsTrue(main.Result.Panel.GetComponent<CanvasGroup>().interactable);
+            Assert.AreEqual(0, pause.Holds);
+            Assert.AreEqual(0, input.Contexts);
+        }
+
+        [UnityTest]
+        public IEnumerator StandaloneOverlayOwnsOnlyItsCanvasAndPendingRequests()
+        {
+            var host = StandaloneUI.Create(ui.gameObject.scene, new Vector2(1440, 810), assets, log);
+            var manager = host.Manager;
+            try
+            {
+                Assert.AreEqual(RenderMode.ScreenSpaceOverlay, manager.uiCanvas.renderMode);
+                Assert.IsNull(manager.uiCamera);
+                Assert.AreEqual(new Vector2(1440, 810), manager.GetComponent<UnityEngine.UI.CanvasScaler>().referenceResolution);
+                Assert.IsNotNull(manager.transform.Find("Popup"));
+                var opened = manager.OpenAsync<Phase3PooledPanel>();
+                assets.Next().SetResult(prefab);
+                yield return Wait(opened);
+                Assert.IsNull(opened.Result.Panel.Services);
+                yield return Wait(opened.Result.CloseAsync());
+                var late = manager.OpenAsync<Phase2MainPanel>();
+                var request = assets.Next();
+                host.Dispose();
+                host.Dispose();
+                request.SetResult(prefab);
+                yield return Wait(late);
+                Assert.IsNull(late.Result);
+                for (int i = 0; i < 30 && assets.Released < 2; i++) yield return null;
+                Assert.AreEqual(2, assets.Released, "清池和迟到的加载各归还一次");
+                Assert.IsTrue(manager == null);
+                Assert.IsTrue(ui != null && ui.uiCanvas != null, "不得关闭其他管理器");
+            }
+            finally { host.Dispose(); }
+        }
+
+        [UnityTest]
+        public IEnumerator ZeroCapacityDestroysPanelAndReturnsLease()
+        {
+            ui.MaxPooledPerPath = 0;
+            var first = ui.OpenAsync<Phase3PooledPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(first);
+            var original = first.Result.Panel;
+            yield return Wait(first.Result.CloseAsync());
+            yield return null;
+            Assert.IsTrue(original == null);
+            Assert.AreEqual(1, assets.Released);
+            var snapshot = ui.CaptureDiagnostics();
+            Assert.AreEqual(0, snapshot.PooledPanels);
+            Assert.AreEqual(0, snapshot.Pool.Count);
+            Assert.AreEqual(0, snapshot.PoolHits);
+            Assert.AreEqual(1, snapshot.PoolMisses);
+            Assert.AreEqual(1, snapshot.InstancesDestroyed);
         }
 
         [UnityTest]

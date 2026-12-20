@@ -14,7 +14,7 @@
  *      某一步失败会聚合成 AggregateException，不会中断后续释放。
  *
  * 【服务所有权】
- *   音频、HTTP 宿主、对象池共享实例都由本类创建并释放；UIManager 由 UPGameRoot 创建/关闭，
+ *   默认音频、HTTP 宿主、对象池共享实例由本类创建并释放；外部登记实例由提供方持有。UIManager 由 UPGameRoot 创建/关闭，
  *   QuestManager 由场景持有。业务侧只拿接口，不接触静态单例。
  *
  * 【计时器帧驱动】
@@ -85,13 +85,13 @@ namespace UPandaGF
         public AppLifecycleService AppLifecycleService { get; }
         /// <summary>底层资源加载器（ResourcesLoader），扩展方法/诊断会用到</summary>
         public ResourcesLoader ResourceLoader { get; }
-        /// <summary>HTTP 具体实现（进度/OnRetry/自定义数据包等高级能力用）</summary>
+        /// <summary>使用 HttpManager 时提供具体视图。外部提供其他实现时为 null。</summary>
         public HttpManager HttpManager { get; }
         /// <summary>对象池具体实现（诊断/自定义容量用）</summary>
         public PoolService PoolService { get; }
 
         /// <summary>音频管理器（由容器创建并持有，关闭时 Dispose）</summary>
-        private readonly AudioMgr audio;
+        private readonly AudioMgr ownedAudio;
         /// <summary>计时器的帧驱动源（PublicMono 是主线程统一 Update 分发器）</summary>
         private readonly PublicMono timerDriver;
         /// <summary>HTTP 宿主对象（容器创建，关闭时销毁）</summary>
@@ -101,28 +101,46 @@ namespace UPandaGF
         /// <summary>
         /// 装配全部服务并接好依赖。
         /// <para>顺序有讲究：TimeService 必须早于 InputService（输入服务要靠它判断暂停），
-        /// Assets 必须早于 Audio/SceneService（后两者通过 IAssetService 取资源），
+        /// Assets 必须早于默认音频、对象池和本地化（它们通过 IAssetService 取资源），
         /// FlowController 最后 Configure（它需要完整的 IGameServices）。</para>
         /// </summary>
         public GameServices(ResourcesLoader resources, AssetsLoader assets, UPGameRootConfig config, string saveDirectory)
+            : this(resources, assets, config, saveDirectory, null) { }
+
+        /// <summary>按启动登记表装配。只创建缺省服务，依赖方从同一份已解析的接口取值。</summary>
+        public GameServices(ResourcesLoader resources, AssetsLoader assets, UPGameRootConfig config,
+            string saveDirectory, GameServiceRegistry registrations)
         {
+            if (config == null) throw new ArgumentNullException(nameof(config));
             ResourceLoader = resources;
-            Assets = new AssetService(resources, assets);
+            Assets = registrations?.Assets ?? new AssetService(resources, assets);
+            Saves = registrations?.Saves ?? new FileSaveService(saveDirectory);
+            Log = registrations?.Log ?? new LogService();
             TimeService = new GameTimeService();
             // 输入后端按工程设置自动选择：启用新 Input System 时用 InputSystemBackend，
             // 否则回退旧版 Input Manager；绑定表仍可被 UPGameRootConfig.inputBindings 覆盖。
-            InputService = new InputService(InputBackendFactory.Create(), TimeService, config.inputBindings);
-            Saves = new FileSaveService(saveDirectory);
-            Log = new LogService();
+            InputService = new InputService(registrations?.InputBackend ?? InputBackendFactory.Create(), TimeService, config.inputBindings);
             // 音频：依赖全部从容器注入（资源 / 帧驱动 / 日志）；provider 让驱动重建后能自动恢复
             timerDriver = PublicMono.Instance;
-            audio = new AudioMgr(Assets, timerDriver, Log, () => PublicMono.Instance);
-            Audio = audio;
-            // HTTP：容器创建宿主，服务实例由容器持有；关闭时取消请求并销毁宿主
-            httpHost = new GameObject("HttpService");
-            if (Application.isPlaying) UnityEngine.Object.DontDestroyOnLoad(httpHost);
-            HttpManager = httpHost.AddComponent<HttpManager>();
-            Http = HttpManager;
+            if (registrations?.Audio != null) Audio = registrations.Audio;
+            else
+            {
+                ownedAudio = new AudioMgr(Assets, timerDriver, Log, () => PublicMono.Instance);
+                Audio = ownedAudio;
+            }
+            // 仅默认实现创建宿主。外部 HttpManager 也可提供具体视图，但不移交所有权。
+            if (registrations?.Http != null)
+            {
+                Http = registrations.Http;
+                HttpManager = Http as HttpManager;
+            }
+            else
+            {
+                httpHost = new GameObject("HttpService");
+                if (Application.isPlaying) UnityEngine.Object.DontDestroyOnLoad(httpHost);
+                HttpManager = httpHost.AddComponent<HttpManager>();
+                Http = HttpManager;
+            }
             // 对象池：容器持有共享池；作用域池由 IPoolService.CreatePool 创建
             PoolService = new PoolService(Assets, Log);
             Pools = PoolService;
@@ -166,8 +184,11 @@ namespace UPandaGF
             try { await FlowController.ShutdownAsync(); } catch (Exception e) { errors.Add(e); }
             // 池持有资源租约：必须在场景作用域归还之后、资源后端关闭之前释放
             try { PoolService.Dispose(); } catch (Exception e) { errors.Add(e); }
-            try { Http.CancelAll(); } catch (Exception e) { errors.Add(e); }
-            if (httpHost != null) UnityEngine.Object.Destroy(httpHost);
+            if (httpHost != null)
+            {
+                try { Http.CancelAll(); } catch (Exception e) { errors.Add(e); }
+                UnityEngine.Object.Destroy(httpHost);
+            }
             if (timerDriver != null) timerDriver.RemoveUpdateListener(TickTimers);
             // 设置先落盘再释放计时器/生命周期：退出通知可能已经触发过一次保存，这里幂等兜底。
             try { await SettingsService.SaveAsync(SettingsSaveReason.Quit); } catch (Exception e) { errors.Add(e); }
@@ -175,7 +196,7 @@ namespace UPandaGF
             try { SettingsService.Dispose(); } catch (Exception e) { errors.Add(e); }
             try { TimerService.Dispose(); } catch (Exception e) { errors.Add(e); }
             try { AppLifecycleService.Dispose(); } catch (Exception e) { errors.Add(e); }
-            try { audio.Dispose(); } catch (Exception e) { errors.Add(e); }
+            try { ownedAudio?.Dispose(); } catch (Exception e) { errors.Add(e); }
             try { InputService.Dispose(); } catch (Exception e) { errors.Add(e); }
             try { TimeService.Dispose(); } catch (Exception e) { errors.Add(e); }
             if (errors.Count > 0) throw new AggregateException("服务关闭失败。", errors);

@@ -41,6 +41,29 @@ public static class FirstScene
 
 `IGameServicesConsumer.Configure(IGameServices)` 适合接收场景服务。初始场景的 `Awake` 可能早于注入，运行时实例化的对象需要显式装配。外部启动步骤已经位于启动任务内部，应使用自身接收的依赖，避免在 `StartAsync` 中再等待 `WaitUntilReadyAsync()`。 [服务契约](../../Contracts/Services.cs)
 
+## 启动时替换服务
+
+将以下组件挂到 `UPGameRoot` 所在的物体即可替换存档目录。示例会从新目录读写，已有存档不会自动迁移。
+
+```csharp
+using System.IO;
+using UnityEngine;
+using UPandaGF;
+
+public sealed class ProfileInstaller : MonoBehaviour, IGameServiceInstaller
+{
+    public void Install(GameServiceRegistry registrations)
+    {
+        string path = Path.Combine(Application.persistentDataPath, "Profiles");
+        registrations.Saves = new FileSaveService(path);
+    }
+}
+```
+
+- 每个根启动时新建一份[登记表](../GameServiceRegistry.cs)。Services 阶段按组件顺序调用已启用的安装器，同一项以后一次赋值为准。未填写或赋为 `null` 的项使用默认实现。安装器同步执行，抛出异常会使启动失败并回滚前置步骤。请勿在其中等待根就绪。
+- 可填 `Assets`、`Saves`、`Log`、`Audio`、`Http` 和 `InputBackend`。输入上下文、改键和暂停逻辑仍由框架处理。资源替换对 UI、默认音频、池和本地化生效。启动时的资源后端初始化和场景资源准备仍使用 `AssetsLoader`。
+- `GameServices` 在构造时读取一次登记表。直接构造时可通过第五个参数传入，原四参数构造和 `IGameServices` 契约保留。外部实例由提供方持有，请等 `ShutdownAsync()` 完成再释放。
+
 ## 配置来源
 
 | 环境 | 生效配置 |

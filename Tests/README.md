@@ -30,6 +30,14 @@
 
 CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
 
+## 0.9.0 定向回归
+
+在 PlayMode 中按类名筛选以下用例。
+
+- `UIPhase1RegressionTests` 覆盖同路径注册冲突、按路径打开、错误类型查询与关闭、热更后重新注册。
+- `UIPhase2LayerStackTests` 覆盖暂停回调中关闭模态面板、独立画布释放、迟到资源归还以及宿主画布保留。
+- `P1RootCompositionTests` 对照默认装配与六项替换，检查资源读取、输入捕获、HTTP 宿主数量及外部服务的释放责任。
+
 ## 0.8.4 定向回归
 
 - EditMode 筛选 `LocalizationServiceTests`，验证并发初始化、单个等待者取消、末表返回时取消并重试、服务释放后的迟到结果。

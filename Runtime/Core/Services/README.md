@@ -6,11 +6,11 @@
 
 `GameServices` 同时装配 `Http`、`Pools`、`Log`：
 
-- `HttpManager` 实现 `IHttpService`。容器创建宿主对象并在关闭时 `CancelAll` 后销毁；业务用 `services.Http.GetAsync<T>` 等 Task 接口，需要进度/`OnRetry` 时再取具体 `HttpManager`。
+- 默认由容器创建 `HttpManager` 宿主，关闭时调用 `CancelAll` 并销毁宿主。通过[安装器](../../Composition/GameRoot/README.md#启动时替换服务)接入的外部 HTTP 服务由提供方管理，容器关闭时不会取消其全部请求。业务优先使用 `services.Http`，具体视图 `GameServices.HttpManager` 仅在实际实现为该类型时可用。
 - `PoolService` 实现 `IPoolService`。`Shared` 随容器关闭而释放，`CreatePool(scope)` 随作用域释放；池内预制体统一经 `IAssetService` 取得租约。
 - `LogService` 实现 `ILogService`，转调非 `[Conditional]` 的 `PLogger.Write`，因此未定义 `OPEN_PLOG` 时注入日志仍可观测；每帧/高频路径继续直接用 `PLogger`。
 
-根关闭顺序：`SceneService → Flow → Pools → Http（取消并销毁宿主）→ 摘计时器驱动 → Timer → AppLifecycle → Audio → Input → Time`。 [平台契约](../../Contracts/PlatformServices.cs) · [池服务](../../Assets/PoolService.cs) · [日志实现](../../Diagnostics/LogService.cs)
+默认装配的根关闭顺序为 `SceneService → Flow → Pools → Http（取消并销毁宿主）→ 摘计时器驱动 → 保存设置 → Localization → Settings → Timer → AppLifecycle → Audio → Input → Time`。 [平台契约](../../Contracts/PlatformServices.cs) · [池服务](../../Assets/PoolService.cs) · [日志实现](../../Diagnostics/LogService.cs)
 
 ## 场景、资源和订阅
 

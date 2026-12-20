@@ -44,6 +44,11 @@ public static class AppEntry
 
 `WaitUntilReadyAsync` 可等待已有的共享启动结果。调用者负责处理异常和自己的加载界面。接入了 `GameLaunchExample` 的场景由该示例负责首场景跳转。运行时实例化的业务对象用 `services.Inject(gameObject)` 补注入；已有场景消费者实现 `IGameServicesConsumer` / `IUIServiceConsumer`。 [服务装配](Runtime/Core/Services/README.md)
 
+## 按场景选择启动方式
+
+- 完整项目通过 `UPGameRoot` 注入服务。需要替换存档、资源等实现时，参考[启动时替换服务](Runtime/Composition/GameRoot/README.md#启动时替换服务)。
+- 只依赖 uGUI 和 Resources 的独立场景可使用 [StandaloneUI](Runtime/UI/UIMgr/README.md#独立场景)。同一场景支持两种入口时，优先使用宿主注入的 `IUIService`，确认没有启动根后再创建独立画布。
+
 ## 程序集
 
 | 程序集 | 内容 |

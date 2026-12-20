@@ -2,6 +2,32 @@
 
 `UIManager` 按资源路径管理面板。框架启动时由根节点创建，注入 `IAssetService`、`IGameServices` 与 `ILogService`，初始化 Canvas、相机和 Background、Main、Popup、Guide、Toast 五个层级。`UIManager` 不再是单例；需要打开面板的场景组件实现 `IUIServiceConsumer`，由根节点注入 `IUIService`。`BasePanel` 在 Awake 收集子控件，在 `OnOpen`、`OnPause`、`OnResume`、`OnClose` 调用业务逻辑。 [管理器](UIManager.cs) · [面板基类](BasePanel.cs) · [UI 契约](IUIService.cs)
 
+## 独立场景
+
+只需要 uGUI 的场景，可在场景加载完成后从主线程创建 [StandaloneUI](StandaloneUI.cs)。默认使用 Resources、1920 × 1080 和 Expand 缩放，不需要启动根或 UI 相机。下例仅用于独立入口。
+
+```csharp
+using UnityEngine;
+using UPandaGF;
+
+public sealed class SceneUI : MonoBehaviour
+{
+    private StandaloneUI standalone;
+    public IUIService UI => standalone?.Manager;
+
+    private void Start()
+    {
+        standalone = StandaloneUI.Create(gameObject.scene, new Vector2(1440, 810));
+    }
+
+    private void OnDestroy() => standalone?.Dispose();
+}
+```
+
+- 需要其他资源后端或日志时可传入 `assets` 和 `log`。外部服务由传入方管理。独立入口提供五层画布和面板遮挡，不装配全局暂停、输入上下文或玩家设置。
+- 重复调用 `Dispose()` 安全。首次释放会取消加载、关闭页面、清池并销毁独立画布。已有的场景 EventSystem 会复用，缺失时在画布下创建。
+- 同时支持主工程入口时，先等待现有根注入 `IUIService`。退出时只关闭自己持有的页面，独立入口的持有者负责释放 `StandaloneUI`。不要关闭宿主的管理器。
+
 ## 接入一个面板
 
 1. 在 `Resources/UI/InventoryPanel.prefab` 创建预制体，或将它纳入 AssetBundle 清单。预制体根节点须是 `RectTransform`；默认隐藏的预制体会在打开时先激活。
@@ -63,6 +89,18 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 `GetControl<T>(name)` 按 GameObject 名称和控件类型检索子控件。为业务控件使用唯一且稳定的名称。`ShowPanel<T>(panelArg, callBack)` 是回调兼容入口，`GetPanel<T>()` 查询已存在的面板。 [面板声明](UIAttribute/UILoadInfoAttribute.cs) · [加载面板示例](SimpleLoadUI.cs)
 
 `UILoadInfo.placement` 控制根节点布局：`FullScreen`（默认，铺满层级）、`Window`（保留预制体尺寸/锚点并居中）、`Preserve`（完全保留预制体布局）。`modal` 开启模态遮挡，`pauseGame` 申请暂停凭据，`closeOnBack` 控制返回键（默认 true），`order` 控制同层排序，`pool = true` 让面板关闭后进入空闲池复用。
+
+## 管理器内部职责
+
+`UIManager` 统一管理进行中的请求、取消、资源租约移交和句柄代次。业务继续使用 `IUIService` 和原有面板 API。
+
+| 模块 | 职责 |
+| --- | --- |
+| [UIPanelRegistry](UIPanelRegistry.cs) | 缓存类型特性，校验路径归属，按程序集或路径查找面板。 |
+| [UIPanelLoader](UIPanelLoader.cs) | 请求预制体，准备复用实例，应用布局并注入依赖。 |
+| [UIPanelPool](UIPanelPool.cs) | 按路径缓存空闲实例，维护容量和命中统计。 |
+| [UIPanelLayers](UIPanelLayers.cs) | 维护层内顺序、返回键目标和遮挡范围。回调触发新的层栈刷新时，停止旧遍历。 |
+| [UIPanelModality](UIPanelModality.cs) | 保存和恢复交互状态，发送暂停与恢复通知，成对申请和释放暂停、输入凭据。 |
 
 ## 层、栈、模态与返回
 
@@ -168,6 +206,8 @@ if (services.Input.GetButtonDown("Cancel", "UI")) navigator.Cancel();
 - 生成后按提示把组件挂到预制体根节点（或让 `UIManager` 按 Type 添加），并运行面板校验。旧项目升级见 [MIGRATION-UI.md](../../../Documentation~/MIGRATION-UI.md)。
 
 ## 热更新接入
+
+同一个管理器中，一条路径只登记一个面板类型。首次显式注册或通过类型校验的打开请求会登记路径。重复注册同一类型成功，冲突注册返回 `false`，冲突打开返回空结果。查询和关闭只匹配原类型，不改变登记，也不会取消其他类型的加载。关闭页面后路径仍保留，替换类型前请调用 `ResetForHotUpdate()`。
 
 - 面板脚本可放在热更新程序集；推荐预制体只保留 AOT 视觉节点，由 `UIManager` 在打开时通过 Type 添加面板组件。管理器使用 `AddComponent(Type)`，不会从 AOT 代码调用 `AddComponent<T>`。
 - 热更程序集加载完成后调用 `RegisterPanels(assembly)` 或 `RegisterPanel(type)`；`GameLaunchExample` 已在加载每个程序集后注册。按 `UILoadInfo.loadPath` 打开时，未显式注册也会从已加载程序集兜底扫描。

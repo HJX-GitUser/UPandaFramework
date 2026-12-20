@@ -236,6 +236,38 @@ namespace UPandaGF.Tests
         }
 
         [UnityTest]
+        public IEnumerator ConflictingRegistrationKeepsOriginalPathUntilReset()
+        {
+            Assert.IsTrue(ui.RegisterPanel(typeof(Phase1Panel)));
+            Assert.IsTrue(ui.RegisterPanel(typeof(Phase1Panel)));
+            Assert.IsFalse(ui.RegisterPanel(typeof(Phase1ConflictPanel)));
+            var conflict = ui.OpenAsync<Phase1ConflictPanel>();
+            yield return Wait(conflict);
+            Assert.IsNull(conflict.Result);
+
+            var opened = ui.OpenAsync("UI/Phase1Panel");
+            assets.Next().Completion.SetResult(prefab);
+            yield return Wait(opened);
+            Assert.IsInstanceOf<Phase1Panel>(opened.Result.Panel);
+            Assert.IsNull(ui.GetPanel(typeof(Phase1ConflictPanel)));
+            ui.ResetForHotUpdate();
+            Assert.IsTrue(ui.RegisterPanel(typeof(Phase1ConflictPanel)));
+        }
+
+        [UnityTest]
+        public IEnumerator ClosingDifferentTypeDoesNotCancelPendingPanelAtSamePath()
+        {
+            var first = ui.ShowPanelAsync<Phase1Panel>();
+            var request = assets.Next();
+            ui.ClosePanel(typeof(Phase1ConflictPanel));
+            request.Completion.SetResult(prefab);
+            yield return Wait(first);
+            Assert.IsNotNull(first.Result);
+            Assert.AreSame(first.Result, ui.GetPanel(typeof(Phase1Panel)));
+            Assert.IsNull(ui.GetPanel(typeof(Phase1ConflictPanel)));
+        }
+
+        [UnityTest]
         public IEnumerator SamePathDifferentTypeIsRejectedBeforeLoad()
         {
             Task<Phase1Panel> first = ui.ShowPanelAsync<Phase1Panel>();

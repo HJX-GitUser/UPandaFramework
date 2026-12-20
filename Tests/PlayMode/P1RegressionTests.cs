@@ -635,6 +635,50 @@ public class P1TestConsumer : MonoBehaviour, IGameServicesConsumer
     public IGameServices Services;
     public void Configure(IGameServices services) { Services = services; }
 }
+
+// 场景安装器模拟项目提供的外部依赖。装配后替换登记值不应影响当前根节点。
+public class TestServiceInstaller : MonoBehaviour, IGameServiceInstaller, IAssetService, IAudioService, IInputBackend, IDisposable
+{
+    public int InstallCount, CatalogRequests;
+    public bool Disposed;
+    public GameServiceRegistry Registry;
+    public ISaveService Saves;
+    public HttpManager ExternalHttp;
+    private IAssetService fallback;
+
+    public void Install(GameServiceRegistry registrations)
+    {
+        InstallCount++;
+        Registry = registrations;
+        fallback = new AssetService(ResourcesLoader.Instance, null);
+        registrations.Assets = this;
+        registrations.Audio = this;
+        registrations.Http = ExternalHttp;
+        registrations.Saves = Saves;
+        registrations.Log = new LogService();
+        registrations.InputBackend = this;
+    }
+
+    public Task<AssetLease<T>> AcquireAsync<T>(string path, AssetLoadMethod method = AssetLoadMethod.Resources,
+        CancellationToken token = default) where T : Object
+    {
+        if (path == "Localization/catalog") CatalogRequests++;
+        return fallback.AcquireAsync<T>(path, method, token);
+    }
+    public void PlayBKMusic(string path, AssetLoadMethod method, float fadeDuration, bool restartIfSame) { }
+    public void StopBKMusic(float fadeDuration) { }
+    public void PlayUniqueSound(string path, AssetLoadMethod method) { }
+    public void StopAllSound() { }
+    public void ChangeBKValue(float value) { }
+    public void ChangeSoundValue(float value) { }
+    public float Axis(string name) => 0f;
+    public bool Held(KeyCode key) => false;
+    public bool Down(KeyCode key) => false;
+    public bool Up(KeyCode key) => false;
+    public bool TryCaptureKey(out KeyCode key) { key = KeyCode.F8; return true; }
+    public void Dispose() { Disposed = true; }
+}
+
 public class P1RootCompositionTests
 {
 #if UNITY_EDITOR
@@ -649,7 +693,10 @@ public class P1RootCompositionTests
     }
 #endif
 
-    [UnityTest] public IEnumerator RootInjectsConsumerFreezesConfigAndShutdownRestoresPause()
+    [UnityTest] public IEnumerator RootInjectsConsumerFreezesConfigAndShutdownRestoresPause() => ExerciseRoot(false);
+    [UnityTest] public IEnumerator RootUsesInstalledServicesWithoutTakingOwnership() => ExerciseRoot(true);
+
+    private IEnumerator ExerciseRoot(bool custom)
     {
         string directory = Path.Combine(Application.streamingAssetsPath, "Data"); Directory.CreateDirectory(directory);
         var original = new Dictionary<string, byte[]>();
@@ -658,12 +705,35 @@ public class P1RootCompositionTests
         File.WriteAllText(Path.Combine(directory, "GameRootConfig.json"), UPGameRootConfigFile.ToJson(new UPGameRootConfig()));
         File.WriteAllText(Path.Combine(directory, "LogConfig.json"), JsonUtility.ToJson(new LogConfig()));
         var consumerObject = new GameObject("P1Consumer"); var consumer = consumerObject.AddComponent<P1TestConsumer>();
-        var rootObject = new GameObject("P1Root"); var root = rootObject.AddComponent<UPGameRoot>();
+        var rootObject = new GameObject("P1Root");
+        TestServiceInstaller installer = null;
+        if (custom)
+        {
+            installer = rootObject.AddComponent<TestServiceInstaller>();
+            installer.ExternalHttp = consumerObject.AddComponent<HttpManager>();
+            installer.Saves = new FileSaveService(Application.temporaryCachePath);
+        }
+        var root = rootObject.AddComponent<UPGameRoot>();
         float previousScale = Time.timeScale; bool previousAudio = AudioListener.pause;
         try
         {
             var start = root.WaitUntilReadyAsync(); yield return P1TestWait.For(start); Assert.IsFalse(start.IsFaulted, start.Exception?.ToString());
             Assert.AreSame(root.Services, consumer.Services); Assert.IsNotNull(root.Services.Audio); Assert.IsNotNull(root.Services.Saves);
+            if (custom)
+            {
+                Assert.AreEqual(1, installer.InstallCount);
+                Assert.AreSame(installer, consumer.Services.Assets);
+                Assert.AreSame(installer, consumer.Services.Audio);
+                Assert.AreSame(installer.Registry.Log, consumer.Services.Log);
+                Assert.AreSame(installer.ExternalHttp, consumer.Services.Http);
+                KeyCode captured;
+                Assert.IsTrue(consumer.Services.Input.TryCaptureKey(out captured));
+                Assert.AreEqual(KeyCode.F8, captured);
+                Assert.AreEqual(1, Object.FindObjectsOfType<HttpManager>().Length);
+                Assert.AreEqual(1, installer.CatalogRequests, "本地化必须使用注入的资源服务");
+                installer.Registry.Saves = null;
+                Assert.AreSame(installer.Saves, consumer.Services.Saves);
+            }
 #if UNITY_EDITOR
             int alerts = 0;
             root.Services.AppLifecycle.LowMemory += () => alerts++;
@@ -688,7 +758,13 @@ public class P1RootCompositionTests
             Assert.AreEqual(1, alerts, "关闭后不再转发迟到通知");
 #endif
             yield return null;
-            Assert.IsNull(UnityEngine.Object.FindObjectOfType<HttpManager>());   // 容器创建的 HTTP 宿主随关闭销毁
+            if (custom)
+            {
+                Assert.IsFalse(installer.Disposed);
+                Assert.IsTrue(installer.ExternalHttp != null);
+                Assert.AreSame(installer.ExternalHttp, Object.FindObjectOfType<HttpManager>());
+            }
+            else Assert.IsNull(Object.FindObjectOfType<HttpManager>());
             Assert.IsTrue(sceneScope.IsDisposed); Assert.AreEqual(previousScale, Time.timeScale); Assert.AreEqual(previousAudio, AudioListener.pause);
             heldPause.Dispose(); Assert.Throws<InvalidOperationException>(() => { var unused = root.Services; });
         }

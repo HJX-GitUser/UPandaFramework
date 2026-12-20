@@ -44,40 +44,6 @@ namespace UPandaGF
         /// </summary>
         public Dictionary<string, BasePanel> panelDic = new Dictionary<string, BasePanel>();
 
-        private enum PanelState
-        {
-            Open,
-            Closing,
-            Closed
-        }
-
-        private sealed class PanelRecord
-        {
-            public string path;
-            public Type panelType;
-            public BasePanel panel;
-            public ILifetimeScope scope;
-            public PanelState state;
-            public int generation;
-            public UILoadInfoAttribute info;
-            public E_UI_Layer layer;
-            public int order;
-            public int sequence;
-            public bool modal;
-            public bool pauseGame;
-            public bool closeOnBack;
-            public bool pool;
-            public bool openCompleted;
-            public bool paused;
-            public CanvasGroup group;
-            public bool initialInteractable;
-            public bool initialBlocksRaycasts;
-            public IDisposable pauseLease;
-            public IDisposable inputLease;
-            public double loadMilliseconds;
-            public double openMilliseconds;
-        }
-
         private sealed class PendingPanel
         {
             public string path;
@@ -103,29 +69,15 @@ namespace UPandaGF
         private readonly Dictionary<string, PanelRecord> panelRecords = new Dictionary<string, PanelRecord>();
         private readonly Dictionary<string, PendingPanel> pendingPanels = new Dictionary<string, PendingPanel>();
         private readonly Dictionary<string, ILifetimeScope> panelScopes = new Dictionary<string, ILifetimeScope>();
-        private readonly Dictionary<Type, UILoadInfoAttribute> loadInfoCache = new Dictionary<Type, UILoadInfoAttribute>();
-        private readonly Dictionary<string, Type> panelTypesByPath = new Dictionary<string, Type>();
+        private readonly UIPanelRegistry registry = new UIPanelRegistry();
         private readonly Transform[] layerParents = new Transform[5];
-        private readonly List<PanelRecord>[] layerStacks =
-        {
-            new List<PanelRecord>(),
-            new List<PanelRecord>(),
-            new List<PanelRecord>(),
-            new List<PanelRecord>(),
-            new List<PanelRecord>()
-        };
+        private readonly UIPanelLayers layers = new UIPanelLayers();
         private readonly Queue<ToastRequest> toastQueue = new Queue<ToastRequest>();
-        private readonly Dictionary<string, Stack<GameObject>> panelPool =
-            new Dictionary<string, Stack<GameObject>>();
+        private readonly UIPanelPool panelPool = new UIPanelPool();
         [SerializeField] private int maxPooledPerPath = 2;
-        private Transform panelPoolRoot;
-        private int poolHits;
-        private int poolMisses;
         private int instancesCreated;
-        private int instancesReturned;
         private int instancesDestroyed;
         private int generationSeed;
-        private int sequenceSeed;
         private bool toastPumpRunning;
         private bool destroyed;
         private bool pipelineHooked;
@@ -156,15 +108,7 @@ namespace UPandaGF
 
         public int DiagnosticOpenPanelCount => panelRecords.Count;
         public int DiagnosticPendingPanelCount => pendingPanels.Count;
-        public int DiagnosticPooledPanelCount
-        {
-            get
-            {
-                int count = 0;
-                foreach (Stack<GameObject> stack in panelPool.Values) count += stack.Count;
-                return count;
-            }
-        }
+        public int DiagnosticPooledPanelCount => panelPool.Count;
 
         /// <summary>采集面板状态表与对象池统计；主线程调用。</summary>
         public UIDiagnosticsSnapshot CaptureDiagnostics()
@@ -174,14 +118,14 @@ namespace UPandaGF
                 OpenPanels = panelRecords.Count,
                 PendingPanels = pendingPanels.Count,
                 PooledPanels = DiagnosticPooledPanelCount,
-                PoolHits = poolHits,
-                PoolMisses = poolMisses,
+                PoolHits = panelPool.Hits,
+                PoolMisses = panelPool.Misses,
                 InstancesCreated = instancesCreated,
-                InstancesReturned = instancesReturned,
+                InstancesReturned = panelPool.Returned,
                 InstancesDestroyed = instancesDestroyed
             };
 
-            List<PanelRecord> ordered = GetGlobalOrder();
+            List<PanelRecord> ordered = layers.Snapshot();
             for (int i = 0; i < ordered.Count; i++)
             {
                 PanelRecord record = ordered[i];
@@ -202,15 +146,7 @@ namespace UPandaGF
                 });
             }
 
-            foreach (KeyValuePair<string, Stack<GameObject>> pair in panelPool)
-            {
-                if (pair.Value == null || pair.Value.Count == 0) continue;
-                snapshot.Pool.Add(new UIPoolEntryDiagnostic
-                {
-                    Key = pair.Key,
-                    Count = pair.Value.Count
-                });
-            }
+            panelPool.AppendDiagnostics(snapshot.Pool);
             return snapshot;
         }
 
@@ -563,27 +499,6 @@ namespace UPandaGF
             return canvas;
         }
 
-        private static void ApplyPlacement(RectTransform rect, UIPanelPlacement placement)
-        {
-            if (rect == null || placement == UIPanelPlacement.Preserve) return;
-
-            rect.localPosition = Vector3.zero;
-            rect.localRotation = Quaternion.identity;
-            rect.localScale = Vector3.one;
-
-            if (placement == UIPanelPlacement.Window)
-            {
-                rect.anchoredPosition = Vector2.zero;
-                return;
-            }
-
-            // FullScreen：保留旧行为，铺满所在层级。
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.offsetMin = rect.offsetMax = Vector2.zero;
-        }
-
         private void EnsureCanvasSettings()
         {
             if (uiCanvas == null) return;
@@ -824,7 +739,7 @@ namespace UPandaGF
         /// <summary>按 UILoadInfo.loadPath 打开已注册的面板类型；适合热更配置/表驱动。</summary>
         public async Task<UIPanelHandle> OpenAsync(string loadPath, object panelArg = null)
         {
-            Type panelType = ResolvePanelType(loadPath);
+            Type panelType = registry.ResolvePanelType(loadPath, log);
             if (panelType == null)
             {
                 log.Error("[UIManager] 未注册的面板路径：" + loadPath);
@@ -837,7 +752,7 @@ namespace UPandaGF
         {
             if (destroyed) return Task.FromResult<UIPanelHandle<T>>(null);
 
-            UILoadInfoAttribute info = GetLoadInfo<T>();
+            UILoadInfoAttribute info = registry.GetLoadInfo(typeof(T));
             if (info == null || info.ui_Layer != E_UI_Layer.Toast)
             {
                 log.Error("[UIManager] Toast 面板必须声明 UILoadInfo(E_UI_Layer.Toast)："
@@ -861,7 +776,7 @@ namespace UPandaGF
         {
             if (destroyed) return Task.FromResult<UIPanelHandle>(null);
 
-            UILoadInfoAttribute info = GetLoadInfo(panelType);
+            UILoadInfoAttribute info = registry.GetLoadInfo(panelType);
             if (info == null || info.ui_Layer != E_UI_Layer.Toast)
             {
                 log.Error("[UIManager] Toast 面板必须声明 UILoadInfo(E_UI_Layer.Toast)："
@@ -915,7 +830,7 @@ namespace UPandaGF
         private UIPanelHandle CreateHandle(BasePanel panel)
         {
             if (panel == null) return null;
-            UILoadInfoAttribute info = GetLoadInfo(panel.GetType());
+            UILoadInfoAttribute info = registry.GetLoadInfo(panel.GetType());
             if (info == null) return null;
             if (!panelRecords.TryGetValue(info.loadPath, out PanelRecord record)) return null;
             return new UIPanelHandle(this, record.path, record.panelType, record.layer, record.generation);
@@ -937,18 +852,7 @@ namespace UPandaGF
         private async Task<BasePanel> ShowPanelCoreAsync(Type panelType, ILifetimeScope scope, object panelArg)
         {
             if (destroyed || (scope != null && scope.Token.IsCancellationRequested)) return null;
-            if (panelType == null || !typeof(BasePanel).IsAssignableFrom(panelType))
-            {
-                log.Error("[UIManager] 打开面板的类型必须继承 BasePanel：" + panelType);
-                return null;
-            }
-
-            UILoadInfoAttribute info = GetLoadInfo(panelType);
-            if (info == null || string.IsNullOrEmpty(info.loadPath))
-            {
-                log.Error(panelType.Name + " 必须标记有效的 UILoadInfo 特性");
-                return null;
-            }
+            if (!registry.TryRegister(panelType, log, out UILoadInfoAttribute info)) return null;
 
             string path = info.loadPath;
             if (panelRecords.TryGetValue(path, out PanelRecord record))
@@ -972,7 +876,8 @@ namespace UPandaGF
                     if (record.state != PanelState.Open) return null;
 
                     // 已打开：默认置顶并刷新，不重复执行 OnOpen，避免重复订阅。
-                    BringRecordToFront(record);
+                    layers.BringToFront(record, log);
+                    if (!IsCurrent(record)) return null;
                     try { record.panel.OnRefresh(panelArg); }
                     catch (Exception e) { log.LogException(e); }
                     return record.panel;
@@ -1035,22 +940,10 @@ namespace UPandaGF
                 if (parent == null) throw new InvalidOperationException("UI 层级不存在：" + info.ui_Layer);
                 if (!parent.gameObject.activeSelf) parent.gameObject.SetActive(true);
 
-                BasePanel panel = null;
-                bool fromPool = info.pool && TryTakePooled(path, out instance);
-                if (fromPool)
+                bool fromPool = info.pool && panelPool.TryTake(path, out instance);
+                if (!fromPool)
                 {
-                    // 激活会同步触发 OnEnable，须先准备本次打开的监听作用域。
-                    panel = GetOrAddPanelComponent(instance, pending.panelType);
-                    panel.PrepareForReuse();
-                    instance.transform.SetParent(parent, false);
-                }
-                else
-                {
-                    if (info.pool) poolMisses++;
-                    if (assetService == null)
-                        throw new InvalidOperationException("UIManager 尚未注入 IAssetService：请通过 GameServices/UPGameRoot 装配后再打开面板。");
-
-                    prefabLease = await assetService.AcquireAsync<GameObject>(path, info.loadMethod, pending.requestCts.Token);
+                    prefabLease = await UIPanelLoader.AcquireAsync(assetService, info, pending.requestCts.Token);
                     if (!IsPendingActive(path, pending) || pending.requestCts.IsCancellationRequested) return;
 
                     GameObject prefab = prefabLease?.Asset;
@@ -1060,17 +953,8 @@ namespace UPandaGF
                     instancesCreated++;
                 }
 
-                RectTransform rect = instance.transform as RectTransform;
-                if (rect == null) throw new InvalidOperationException("UI 预制体根节点需要 RectTransform");
-
-                // 默认隐藏的预制体在 inactive 状态下不会执行 Awake；先激活再绑定控件。
-                if (!instance.activeSelf) instance.SetActive(true);
-                ApplyPlacement(rect, info.placement);
-
-                if (!fromPool) panel = GetOrAddPanelComponent(instance, pending.panelType);
-                panel.AttachManager(this);
-                panel.AttachServices(gameServices);
-                InjectPanel(panel.gameObject);
+                BasePanel panel = UIPanelLoader.Prepare(instance, pending.panelType, parent, fromPool,
+                    info.placement, this, gameServices, log);
 
                 if (!IsPendingActive(path, pending) || pending.requestCts.IsCancellationRequested) return;
 
@@ -1092,7 +976,6 @@ namespace UPandaGF
                     scope = pending.scope,
                     state = PanelState.Open,
                     generation = pending.generation,
-                    info = info,
                     layer = info.ui_Layer,
                     order = info.order,
                     modal = info.modal,
@@ -1114,8 +997,11 @@ namespace UPandaGF
 
                 try
                 {
-                    AddToLayer(record);
-                    AcquirePanelState(record);
+                    layers.Add(record, log);
+                    // 下层的 OnPause 可以同步关闭刚入栈的弹窗。失效记录不能继续申请凭据或执行 OnOpen。
+                    if (!IsCurrent(record)) return;
+                    UIPanelModality.Acquire(record, gameServices, log);
+                    if (!IsCurrent(record)) return;
                 }
                 catch
                 {
@@ -1136,6 +1022,7 @@ namespace UPandaGF
                     }
                 }
 
+                if (!IsCurrent(record)) return;
                 float openStartedAt = Time.realtimeSinceStartup;
                 try
                 {
@@ -1145,7 +1032,7 @@ namespace UPandaGF
                     if (IsCurrent(record) && record.state == PanelState.Open)
                     {
                         record.openCompleted = true;
-                        if (record.paused) NotifyPauseChanged(record);
+                        if (record.paused) UIPanelModality.NotifyPauseChanged(record, log);
                     }
                 }
                 catch (Exception e)
@@ -1228,12 +1115,19 @@ namespace UPandaGF
         /// <summary>按 Type 关闭面板；热更新代码使用此入口避免 AOT 泛型实例化。</summary>
         public void ClosePanel(Type panelType)
         {
-            UILoadInfoAttribute info = GetLoadInfo(panelType);
+            UILoadInfoAttribute info = registry.GetLoadInfo(panelType);
             if (info == null) throw new ArgumentException((panelType != null ? panelType.Name : "null") + " 必须标记 UILoadInfo 特性");
             string path = info.loadPath;
 
             if (pendingPanels.TryGetValue(path, out PendingPanel pending))
+            {
+                if (pending.panelType != panelType)
+                {
+                    log.Error("[UIManager] 关闭类型与正在加载的面板不匹配：" + path);
+                    return;
+                }
                 CancelPending(path, pending);
+            }
 
             if (!panelRecords.TryGetValue(path, out PanelRecord record)) return;
             if (record.panelType != panelType)
@@ -1265,7 +1159,7 @@ namespace UPandaGF
 
         public bool CloseTop(E_UI_Layer layer)
         {
-            PanelRecord record = GetTopRecord(layer);
+            PanelRecord record = layers.Top(layer);
             if (record == null) return false;
             CloseRecord(record);
             return true;
@@ -1273,7 +1167,7 @@ namespace UPandaGF
 
         public int CloseAll(E_UI_Layer? layer = null)
         {
-            List<PanelRecord> records = GetGlobalOrder();
+            List<PanelRecord> records = layers.Snapshot();
             int closed = 0;
             for (int i = records.Count - 1; i >= 0; i--)
             {
@@ -1295,26 +1189,16 @@ namespace UPandaGF
         {
             if (destroyed) return false;
 
-            for (int layerIndex = layerStacks.Length - 1; layerIndex >= 0; layerIndex--)
-            {
-                if ((E_UI_Layer)layerIndex == E_UI_Layer.Toast) continue;
-                List<PanelRecord> stack = layerStacks[layerIndex];
-                for (int i = stack.Count - 1; i >= 0; i--)
-                {
-                    PanelRecord record = stack[i];
-                    if (record == null || record.panel == null) continue;
-                    if (!record.closeOnBack) return false;
-                    CloseRecord(record);
-                    return true;
-                }
-            }
-            return false;
+            PanelRecord record = layers.BackTarget();
+            if (record == null || !record.closeOnBack) return false;
+            CloseRecord(record);
+            return true;
         }
 
         public IReadOnlyList<UIPanelHandle> GetOpenPanels(E_UI_Layer? layer = null)
         {
             List<UIPanelHandle> result = new List<UIPanelHandle>();
-            List<PanelRecord> records = GetGlobalOrder();
+            List<PanelRecord> records = layers.Snapshot();
             for (int i = 0; i < records.Count; i++)
             {
                 PanelRecord record = records[i];
@@ -1364,14 +1248,14 @@ namespace UPandaGF
             panelRecords.Remove(record.path);
             panelDic.Remove(record.path);
             panelScopes.Remove(record.path);
-            RemoveFromLayer(record);
-            ReleasePanelState(record);
+            layers.Remove(record);
+            UIPanelModality.Release(record, log);
 
             BasePanel panel = record.panel;
             if (panel == null)
             {
                 record.state = PanelState.Closed;
-                RefreshModalBlocking();
+                layers.RefreshBlocking(log);
                 return;
             }
 
@@ -1379,7 +1263,7 @@ namespace UPandaGF
             catch (Exception e) { log.LogException(e); }
             finally
             {
-                bool pooled = record.pool && ReturnToPool(record, panel);
+                bool pooled = record.pool && panelPool.TryReturn(record, transform, maxPooledPerPath);
                 try
                 {
                     if (pooled) panel.DisposeOpenEvents();
@@ -1393,224 +1277,8 @@ namespace UPandaGF
                     instancesDestroyed++;
                 }
                 record.state = PanelState.Closed;
-                RefreshModalBlocking();
+                layers.RefreshBlocking(log);
             }
-        }
-
-        private bool ReturnToPool(PanelRecord record, BasePanel panel)
-        {
-            if (!record.pool || panel == null || maxPooledPerPath <= 0) return false;
-            if (!panelPool.TryGetValue(record.path, out Stack<GameObject> stack))
-            {
-                stack = new Stack<GameObject>();
-                panelPool[record.path] = stack;
-            }
-            if (stack.Count >= maxPooledPerPath) return false;
-
-            if (record.group != null)
-            {
-                record.group.interactable = record.initialInteractable;
-                record.group.blocksRaycasts = record.initialBlocksRaycasts;
-            }
-
-            panel.transform.SetParent(GetPanelPoolRoot(), false);
-            panel.gameObject.SetActive(false);
-            stack.Push(panel.gameObject);
-            instancesReturned++;
-            return true;
-        }
-
-        private bool TryTakePooled(string path, out GameObject instance)
-        {
-            instance = null;
-            if (!panelPool.TryGetValue(path, out Stack<GameObject> stack)) return false;
-            while (stack.Count > 0)
-            {
-                GameObject candidate = stack.Pop();
-                if (candidate == null) continue;
-                instance = candidate;
-                poolHits++;
-                return true;
-            }
-            return false;
-        }
-
-        private Transform GetPanelPoolRoot()
-        {
-            if (panelPoolRoot == null)
-            {
-                GameObject root = new GameObject("UIPanelPool");
-                root.transform.SetParent(transform, false);
-                root.SetActive(false);
-                panelPoolRoot = root.transform;
-            }
-            return panelPoolRoot;
-        }
-
-        private void ClearPanelPool()
-        {
-            foreach (Stack<GameObject> stack in panelPool.Values)
-            {
-                while (stack.Count > 0)
-                {
-                    GameObject instance = stack.Pop();
-                    if (instance == null) continue;
-                    BasePanel panel = instance.GetComponent<BasePanel>();
-                    try { panel?.DisposeEventScopes(); }
-                    catch (Exception e) { log.LogException(e); }
-                    Destroy(instance);
-                    instancesDestroyed++;
-                }
-            }
-            panelPool.Clear();
-            if (panelPoolRoot != null)
-            {
-                Destroy(panelPoolRoot.gameObject);
-                panelPoolRoot = null;
-            }
-        }
-
-        private void AddToLayer(PanelRecord record)
-        {
-            int index = (int)record.layer;
-            if (index < 0 || index >= layerStacks.Length)
-            {
-                log.Error("[UIManager] 非法 UI 层级：" + record.layer);
-                return;
-            }
-            record.sequence = ++sequenceSeed;
-            List<PanelRecord> stack = layerStacks[index];
-            stack.Remove(record);
-            stack.Add(record);
-            SortLayer(index);
-            RefreshModalBlocking();
-        }
-
-        private void RemoveFromLayer(PanelRecord record)
-        {
-            int index = (int)record.layer;
-            if (index < 0 || index >= layerStacks.Length) return;
-            layerStacks[index].Remove(record);
-            SortLayer(index);
-        }
-
-        private void SortLayer(int index)
-        {
-            if (index < 0 || index >= layerStacks.Length) return;
-            List<PanelRecord> stack = layerStacks[index];
-            stack.Sort((left, right) =>
-            {
-                int orderCompare = left.order.CompareTo(right.order);
-                return orderCompare != 0 ? orderCompare : left.sequence.CompareTo(right.sequence);
-            });
-            for (int i = 0; i < stack.Count; i++)
-            {
-                if (stack[i].panel != null) stack[i].panel.transform.SetSiblingIndex(i);
-            }
-        }
-
-        private void BringRecordToFront(PanelRecord record)
-        {
-            if (record == null) return;
-            int index = (int)record.layer;
-            if (index < 0 || index >= layerStacks.Length) return;
-
-            int maxOrder = 0;
-            List<PanelRecord> stack = layerStacks[index];
-            for (int i = 0; i < stack.Count; i++)
-                if (stack[i].order > maxOrder) maxOrder = stack[i].order;
-            record.order = maxOrder == int.MaxValue ? int.MaxValue : maxOrder + 1;
-            record.sequence = ++sequenceSeed;
-            SortLayer(index);
-            RefreshModalBlocking();
-        }
-
-        private PanelRecord GetTopRecord(E_UI_Layer layer)
-        {
-            int index = (int)layer;
-            if (index < 0 || index >= layerStacks.Length) return null;
-            List<PanelRecord> stack = layerStacks[index];
-            for (int i = stack.Count - 1; i >= 0; i--)
-                if (stack[i] != null && stack[i].panel != null) return stack[i];
-            return null;
-        }
-
-        private List<PanelRecord> GetGlobalOrder()
-        {
-            List<PanelRecord> result = new List<PanelRecord>();
-            for (int layerIndex = 0; layerIndex < layerStacks.Length; layerIndex++)
-            {
-                List<PanelRecord> stack = layerStacks[layerIndex];
-                for (int i = 0; i < stack.Count; i++)
-                {
-                    if (stack[i] != null && stack[i].panel != null) result.Add(stack[i]);
-                }
-            }
-            return result;
-        }
-
-        private void AcquirePanelState(PanelRecord record)
-        {
-            if (record == null || gameServices == null) return;
-            if (record.pauseGame && gameServices.Pause != null)
-            {
-                try { record.pauseLease = gameServices.Pause.Pause("UI:" + record.path); }
-                catch (Exception e) { log.LogException(e); }
-            }
-            if (record.modal && gameServices.Input != null)
-            {
-                try { record.inputLease = gameServices.Input.PushContext(InputContexts.UI); }
-                catch (Exception e) { log.LogException(e); }
-            }
-        }
-
-        private void ReleasePanelState(PanelRecord record)
-        {
-            if (record == null) return;
-            if (record.paused) SetPaused(record, false);
-            try { record.inputLease?.Dispose(); }
-            catch (Exception e) { log.LogException(e); }
-            try { record.pauseLease?.Dispose(); }
-            catch (Exception e) { log.LogException(e); }
-            record.inputLease = null;
-            record.pauseLease = null;
-        }
-
-        private void RefreshModalBlocking()
-        {
-            if (destroyed) return;
-            List<PanelRecord> ordered = GetGlobalOrder();
-            int topModal = -1;
-            for (int i = 0; i < ordered.Count; i++)
-                if (ordered[i].modal && ordered[i].state == PanelState.Open) topModal = i;
-
-            for (int i = 0; i < ordered.Count; i++)
-                SetPaused(ordered[i], topModal >= 0 && i < topModal);
-        }
-
-        private void SetPaused(PanelRecord record, bool paused)
-        {
-            if (record == null || record.paused == paused) return;
-            record.paused = paused;
-
-            if (record.group != null)
-            {
-                record.group.interactable = paused ? false : record.initialInteractable;
-                record.group.blocksRaycasts = paused ? false : record.initialBlocksRaycasts;
-            }
-
-            if (record.openCompleted) NotifyPauseChanged(record);
-        }
-
-        private void NotifyPauseChanged(PanelRecord record)
-        {
-            if (record.panel == null) return;
-            try
-            {
-                if (record.paused) record.panel.OnPause();
-                else record.panel.OnResume();
-            }
-            catch (Exception e) { log.LogException(e); }
         }
 
         private void RemoveRecord(PanelRecord record)
@@ -1619,10 +1287,10 @@ namespace UPandaGF
             panelRecords.Remove(record.path);
             panelDic.Remove(record.path);
             panelScopes.Remove(record.path);
-            RemoveFromLayer(record);
-            ReleasePanelState(record);
+            layers.Remove(record);
+            UIPanelModality.Release(record, log);
             record.state = PanelState.Closed;
-            RefreshModalBlocking();
+            layers.RefreshBlocking(log);
         }
 
         private void OnPanelDestroyed(string path, BasePanel panel)
@@ -1636,63 +1304,16 @@ namespace UPandaGF
             panelRecords.Remove(path);
             panelDic.Remove(path);
             panelScopes.Remove(path);
-            RemoveFromLayer(record);
-            ReleasePanelState(record);
+            layers.Remove(record);
+            UIPanelModality.Release(record, log);
             try { panel.OnClose(); }
             catch (Exception e) { log.LogException(e); }
             try { panel.DisposeEventScopes(); }
             catch (Exception e) { log.LogException(e); }
             record.state = PanelState.Closed;
             instancesDestroyed++;
-            RefreshModalBlocking();
+            layers.RefreshBlocking(log);
             log.Warning("[UIManager] 面板被外部销毁，已从管理器移除：" + path);
-        }
-
-        /// <summary>
-        /// 非泛型获取/添加面板组件。热更新程序集里的面板类型不能在 AOT 代码中调用
-        /// <c>AddComponent&lt;T&gt;</c>，必须走 Type 重载。
-        /// </summary>
-        private static BasePanel GetOrAddPanelComponent(GameObject instance, Type panelType)
-        {
-            if (instance == null || panelType == null)
-                throw new ArgumentNullException(panelType == null ? nameof(panelType) : nameof(instance));
-
-            BasePanel existing = instance.GetComponent<BasePanel>();
-            if (existing != null)
-            {
-                if (!panelType.IsInstanceOfType(existing))
-                    throw new InvalidOperationException("UI 预制体已挂载其他 BasePanel 类型：" + existing.GetType().Name);
-                return existing;
-            }
-
-            Component component = instance.GetComponent(panelType);
-            if (component == null) component = instance.AddComponent(panelType);
-            BasePanel panel = component as BasePanel;
-            if (panel == null)
-                throw new InvalidOperationException("面板类型不是 BasePanel：" + panelType.FullName);
-            return panel;
-        }
-
-        private void InjectPanel(GameObject root)
-        {
-            if (root == null) return;
-            MonoBehaviour[] behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
-            for (int i = 0; i < behaviours.Length; i++)
-            {
-                MonoBehaviour behaviour = behaviours[i];
-                if (behaviour == null) continue;
-                try
-                {
-                    if (gameServices != null && behaviour is IGameServicesConsumer servicesConsumer)
-                        servicesConsumer.Configure(gameServices);
-                    if (behaviour is IUIServiceConsumer uiConsumer)
-                        uiConsumer.ConfigureUi(this);
-                }
-                catch (Exception e)
-                {
-                    log.LogException(e);
-                }
-            }
         }
 
         private bool IsPendingActive(string path, PendingPanel pending)
@@ -1716,109 +1337,16 @@ namespace UPandaGF
             return ReferenceEquals(left, right);
         }
 
-        private UILoadInfoAttribute GetLoadInfo<T>() where T : BasePanel
-        {
-            return GetLoadInfo(typeof(T));
-        }
-
-        private UILoadInfoAttribute GetLoadInfo(Type panelType)
-        {
-            if (panelType == null) return null;
-            if (loadInfoCache.TryGetValue(panelType, out UILoadInfoAttribute cached)) return cached;
-            UILoadInfoAttribute info = panelType.GetCustomAttribute<UILoadInfoAttribute>();
-            loadInfoCache[panelType] = info;
-            if (info != null && !string.IsNullOrEmpty(info.loadPath))
-                panelTypesByPath[info.loadPath] = panelType;
-            return info;
-        }
-
-        /// <summary>
-        /// 注册一个面板类型。热更新程序集加载完成后调用；重复注册同类型是幂等的。
-        /// </summary>
+        /// <summary>注册面板类型。重复注册同一类型是幂等的，路径冲突保留原类型。</summary>
         public bool RegisterPanel(Type panelType)
         {
-            if (panelType == null || !typeof(BasePanel).IsAssignableFrom(panelType) ||
-                panelType.IsAbstract || panelType.ContainsGenericParameters)
-            {
-                log.Error("[UIManager] 注册面板失败，类型必须是可实例化的 BasePanel：" + panelType);
-                return false;
-            }
-
-            UILoadInfoAttribute info = GetLoadInfo(panelType);
-            if (info == null || string.IsNullOrEmpty(info.loadPath))
-            {
-                log.Error("[UIManager] 注册面板失败，缺少有效 UILoadInfo：" + panelType.Name);
-                return false;
-            }
-            if (panelTypesByPath.TryGetValue(info.loadPath, out Type existing) &&
-                existing != null && existing != panelType)
-            {
-                log.Error("[UIManager] 面板路径已被其他类型占用：" + info.loadPath
-                          + "，现有 " + existing.Name + "，新 " + panelType.Name);
-                return false;
-            }
-
-            panelTypesByPath[info.loadPath] = panelType;
-            return true;
+            return registry.TryRegister(panelType, log, out _);
         }
 
-        /// <summary>
-        /// 扫描热更新程序集内的 BasePanel 类型并注册。反射失败按类型逐个隔离。
-        /// </summary>
+        /// <summary>扫描并注册热更新程序集内的面板，返回注册成功的类型数。</summary>
         public int RegisterPanels(Assembly assembly)
         {
-            if (assembly == null) return 0;
-            Type[] types;
-            try { types = assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException e)
-            {
-                types = e.Types;
-            }
-            catch (Exception e)
-            {
-                log.LogException(e);
-                return 0;
-            }
-
-            int registered = 0;
-            for (int i = 0; i < types.Length; i++)
-            {
-                Type type = types[i];
-                if (type == null || !typeof(BasePanel).IsAssignableFrom(type)) continue;
-                if (RegisterPanel(type)) registered++;
-            }
-            return registered;
-        }
-
-        private Type ResolvePanelType(string loadPath)
-        {
-            if (string.IsNullOrEmpty(loadPath)) return null;
-            if (panelTypesByPath.TryGetValue(loadPath, out Type type) && type != null) return type;
-
-            // 未显式注册时，从已加载程序集按路径兜底扫描一次（热更程序集加载后即可用）。
-            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length; i++)
-            {
-                Assembly assembly = assemblies[i];
-                if (assembly == null || assembly.IsDynamic) continue;
-                Type[] types;
-                try { types = assembly.GetTypes(); }
-                catch (ReflectionTypeLoadException e) { types = e.Types; }
-                catch (Exception) { continue; }
-
-                for (int j = 0; j < types.Length; j++)
-                {
-                    Type candidate = types[j];
-                    if (candidate == null || !typeof(BasePanel).IsAssignableFrom(candidate)) continue;
-                    UILoadInfoAttribute info = GetLoadInfo(candidate);
-                    if (info != null && info.loadPath == loadPath)
-                    {
-                        RegisterPanel(candidate);
-                        return candidate;
-                    }
-                }
-            }
-            return null;
+            return registry.RegisterPanels(assembly, log);
         }
 
         /// <summary>
@@ -1841,9 +1369,8 @@ namespace UPandaGF
                 CancelPending(requests[i].path, requests[i]);
 
             CloseAll();
-            ClearPanelPool();
-            loadInfoCache.Clear();
-            panelTypesByPath.Clear();
+            instancesDestroyed += panelPool.Clear(log);
+            registry.Clear();
         }
 
         public void Shutdown()
@@ -1880,15 +1407,15 @@ namespace UPandaGF
             panelRecords.Clear();
             panelDic.Clear();
             panelScopes.Clear();
-            for (int layerIndex = 0; layerIndex < layerStacks.Length; layerIndex++)
-                layerStacks[layerIndex].Clear();
+            layers.Clear();
+            registry.Clear();
 
             for (int i = 0; i < records.Count; i++)
             {
                 PanelRecord record = records[i];
                 if (record == null) continue;
                 record.state = PanelState.Closing;
-                ReleasePanelState(record);
+                UIPanelModality.Release(record, log);
                 BasePanel panel = record.panel;
                 if (panel == null)
                 {
@@ -1904,7 +1431,7 @@ namespace UPandaGF
                 record.state = PanelState.Closed;
             }
 
-            ClearPanelPool();
+            instancesDestroyed += panelPool.Clear(log);
         }
 
         private void OnDestroy()
@@ -1923,7 +1450,7 @@ namespace UPandaGF
         /// <summary>按 Type 查询已打开面板；热更新代码使用此入口。</summary>
         public BasePanel GetPanel(Type panelType)
         {
-            UILoadInfoAttribute info = GetLoadInfo(panelType);
+            UILoadInfoAttribute info = registry.GetLoadInfo(panelType);
             if (info == null)
             {
                 log.Error($"继承自BasePanel的类:({(panelType != null ? panelType.Name : "null")})必须标记UILoadInfo特性！！！");
@@ -1931,7 +1458,7 @@ namespace UPandaGF
             }
 
             if (panelRecords.TryGetValue(info.loadPath, out PanelRecord record) &&
-                record.state == PanelState.Open)
+                record.panelType == panelType && record.state == PanelState.Open)
                 return record.panel;
             return null;
         }
