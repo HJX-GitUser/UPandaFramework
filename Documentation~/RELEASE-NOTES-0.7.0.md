@@ -13,7 +13,7 @@
 
 ## 示例结构变更（可选导入）
 
-`Samples/` 已改为 `Samples~`，拆成五个可单独导入的样例：`Startup`、`Pooling`、`Coroutines`、`StateMachine`、`Tasks`。它们不再随包自动导入，也不会进入 Player：
+`Samples/` 已改为 `Samples~`，拆成五个可单独导入的样例：`Startup`、`Pooling`、`Coroutines`、`StateMachine`、`Tasks`。未导入的样例不会随包进入 Player。导入后，运行时代码按各自的程序集配置参与构建。
 
 - 在 `Package Manager → UPandaFramework → Samples` 按需 Import，示例会复制到 `Assets/Samples/UPandaFramework/<版本>/`。
 - 每个样例自带 asmdef（`UPandaGF.Samples.Startup` 等），可同时导入多个。

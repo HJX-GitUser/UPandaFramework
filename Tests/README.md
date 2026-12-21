@@ -28,7 +28,7 @@
 
 部分 PlayMode fixture 会生成临时资产、构建 AssetBundle 或暂时修改场景列表。整套测试适合在隔离宿主中运行，并核对 fixture 清理结果。Editor 菜单中的日志、事件和交互评分自检是额外验证入口。 [生命周期 fixture](PlayMode/LifecycleFixtures.cs) · [协调 fixture](PlayMode/CoordinationFixtures.cs) · [回放 fixture](PlayMode/ReplayPerformanceFixtures.cs)
 
-CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
+GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-results.sh` 校验 NUnit XML。每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。本地 `run-tests.ps1` 传入 `-PackagePath` 时默认先用 `-quit` 预热编译，`run-tests.sh` 同步后直接运行测试。两种本地脚本均按测试平台运行，包含宿主测试。 [CI 说明](../Tools/ci/README.md)
 
 ## 0.9.2 至 0.9.4 定向回归
 
@@ -68,4 +68,13 @@ CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results
 
 ## 历史与发布验证
 
-优化计划与历史回归 XML、探针和平台结果归档在框架外（维护者本地 `优化记录`，不随包发布）。跨平台记录在隔离工程中验证了 Windows IL2CPP 和 WebGL Edge 基础路径，Android 当轮完成 APK 构建，设备运行需独立验收。历史覆盖和本地当前版本的运行结果应分别记录。实际发布还需要测试宿主首场景、目标平台主包与清单、可选热更、存储恢复和所用玩法。
+0.9.4 候选版的隔离工程记录如下，原始报告保存在框架仓库外。这些数字描述当次验证范围，复测时请单独记录结果。
+
+| 环境 | 已验证范围 |
+| --- | --- |
+| Unity 2021.3.45f2c1，源码与本地 Git UPM | 每种安装方式均通过 154 项 EditMode、414 项 PlayMode，另通过主工程和独立入口各一项太空场景验证。场景用例单列，不计入框架基线。 |
+| Unity 2022.3.53f1c1，空白宿主与本地 file 包 | 导入六组示例并编译两份脚本模板，通过 154 项 EditMode 与 3 项 PlayMode。未在此宿主执行全量 PlayMode。 |
+| Windows Player | Unity 2021 运行独立太空场景。Unity 2022 从 0.9.0 Mono 升级至 0.9.4 IL2CPP，读回旧档，拒绝损坏的本地热更包并成功重试。 |
+| WebGL 与 Android | WebGL 在无头 Edge 中完成启动、资源加载、存档读写和关闭。Android 完成 APK 构建、包内容与签名检查，尚需真机运行验证。 |
+
+发布前还需在目标项目复核首场景、目标平台主包与清单、可选热更、存储恢复和所用玩法。

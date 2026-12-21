@@ -10,7 +10,7 @@
 
 1. 通过 UPM Git URL 安装，或把整个 `upanda-framework`（含 `.meta`）复制到宿主工程的 `Assets/upanda-framework`。
 2. 在启动场景执行菜单 `UPandaGF → 创建UPGameRoot`。
-3. 在 Inspector 选择资源模式，配置首场景；使用 AB 时先准备目标平台资源包和清单。
+3. 在根组件的 Inspector 选择资源模式。使用示例时另行导入 Startup，手动添加 `GameLaunchExample` 并设置 `firstScene`；使用 AB 时先准备目标平台资源包和清单。
 4. 保存场景并加入 Build Settings；整个应用只保留一个启动根。
 5. 业务等待根就绪后访问 `Services`；不要在 `Awake` 里直接访问尚未装配的服务。
 
@@ -61,13 +61,13 @@ public static class AppEntry
 
 | 自动引用 | 不自动引用 |
 |---|---|
-| `Contracts`、`Diagnostics`、`Runtime`、`Editor`、`Visuals` | `Core`、`Assets`、`UI`、`Audio`、`Save`、`Gameplay*`、`Samples*`、`Tests*` |
+| `Contracts`、`Diagnostics`、`Runtime`、`Editor`、`Visuals` | `Core`、`Assets`、`UI`、`Audio`、`Save`、`Localization`、`Cinemachine`、`Gameplay*`、`Samples*`、`Tests*` |
 
 原因：
 
 - 0.5.0 起按模块拆程序集，业务只引用真正使用的模块。
 - 避免所有默认脚本被动依赖 UI、TMP、Assets、Gameplay 等模块。
-- `Samples`/`Tests` 必须保持关闭，避免进入 Player。
+- 示例和测试按仓库约定关闭自动引用。是否参与 Player 还取决于平台限制、测试标记和实际引用。
 - `Runtime` 是组合根，自动引用只保证默认程序集能看到组合根，不保证所有模块类型都可直接使用。
 
 如果业务脚本在 `Assembly-CSharp` 中直接使用 `UIManager`/`BasePanel`，需要给业务建 asmdef 并引用 `UPandaGF.UI`（以及实际用到的 `Core`/`Contracts` 等）；单体工程也可以把所需模块的 `autoReferenced` 改为 `true`，但会失去模块隔离。 [迁移说明](MIGRATION-0.5.md) · [UI 程序集](../Runtime/UI/UPandaGF.UI.asmdef)
@@ -86,7 +86,7 @@ public static class AppEntry
 
 - `UIManager`、`BasePanel`、`UIBinder`：asmdef 需要 `UPandaGF.UI`。
 - `IGameServices`、`IAssetService`：需要 `UPandaGF.Contracts`。
-- `GameServices`、`UPGameRoot`：需要 `UPandaGF.Runtime`，它引用全部运行时模块。
+- `GameServices`、`UPGameRoot`：需要 `UPandaGF.Runtime`，它负责装配基础服务，不引用可选玩法、Visuals 和 Cinemachine 适配器。
 - 只引用 `UPandaGF.Contracts` 只能使用接口，不能使用具体实现。
 
 Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模块，就显式引用哪个程序集**。
@@ -110,7 +110,7 @@ Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模�
 
 ### Q2.3 可以放多个 `UPGameRoot` 吗？
 
-不建议。一个应用只保留一个启动根；根会跨场景保留，重复根会造成服务重复创建、日志/资源/UI 多重初始化。重建根时先等待旧根 `ShutdownAsync()` 完成。
+一个应用只保留一个跨场景的启动根。重复的单例对象会被拒绝，业务不要依赖重复根上的组件。重建根时先等待旧根 `ShutdownAsync()` 完成。
 
 ### Q2.4 关闭顺序是什么？
 
@@ -118,7 +118,7 @@ Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模�
 
 ### Q2.5 为什么 `Services` 访问报“请先等待框架就绪”？
 
-`UPGameRoot.Services` 只在 `State == Ready` 时可用。先 `await WaitUntilReadyAsync`；运行时创建的业务对象还需要 `services.Inject(gameObject)` 补注入。
+`UPGameRoot.Services` 只在 `State == Ready` 时可用。先 `await WaitUntilReadyAsync`；运行时创建的业务对象还需要 按 [Q2.7](#q27-场景里已有组件什么时候注入服务) 补注入。
 
 ### Q2.6 启动配置从哪里来？
 
@@ -130,10 +130,10 @@ Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模�
 
 ### Q2.7 场景里已有组件什么时候注入服务？
 
-根就绪/场景加载后扫描 `IGameServicesConsumer`/`IUIServiceConsumer`。运行时实例化的对象不会自动扫描，需调用：
+根就绪/场景加载后扫描 `IGameServicesConsumer`/`IUIServiceConsumer`。运行时实例化的对象要主动补注入。`Inject` 是 `UPandaGF.Runtime` 中的扩展方法，单独传入对象只会调用 `IGameServicesConsumer.Configure`。如果还要调用 `IUIServiceConsumer.ConfigureUi`，请把已取得的 `IUIService ui`（例如 `root.UI`）一并传入，并引用 `UPandaGF.UI`。
 
 ```csharp
-services.Inject(gameObject); // 同时注入两类消费者
+services.Inject(gameObject, ui);
 ```
 
 ### Q2.8 可以增加自定义启动步骤吗？
@@ -164,7 +164,7 @@ public sealed class InventoryView : MonoBehaviour, IGameServicesConsumer
 
 ### Q3.3 为什么不建议再用静态单例？
 
-`UIManager`、`AudioMgr`、`QuestManager` 等已经收口到服务容器；静态单例会让测试、场景切换和作用域释放难以隔离。旧静态入口若仍存在会被标注 `[Obsolete]`，新代码不要新增静态单例。
+`UIManager` 由根或 `StandaloneUI` 持有，通过 `IUIService` 访问。音频走 `IGameServices.Audio`。`QuestManager` 是场景组件，通过 Inspector 或业务注入传入。参见[任务接入](../Runtime/Game/TaskSystem/README.md)。
 
 ### Q3.4 场景作用域怎么用？
 
@@ -336,13 +336,13 @@ await ui.ShowToastAsync<ToastPanel>("已保存", 1.5f);
 ### Q5.10 面板池怎么开启？为什么没有命中？
 
 - 在 `UILoadInfo` 上设置 `pool = true`；默认不开启。
-- `ui.MaxPooledPerPath` 必须大于 0（默认 2）。
+- 检查具体组件 `UIManager` 的 `MaxPooledPerPath` 属性，必须大于 0（默认 2）。`IUIService` 不暴露该属性。
 - 同一路径的面板类型必须一致；外部销毁、`ResetForHotUpdate`、`Shutdown` 会清空池。
 - 池实例保留预制体租约，池会占内存；不要对所有低频面板盲目开启。
 
 ### Q5.11 自定义 Canvas 怎么接？
 
-实现 `UICanvasRegister` 或调用 `ui.ResetCanvas(canvas)`：
+挂载 `UICanvasRegister` 组件 或调用 `ui.ResetCanvas(canvas)`：
 - Canvas 需要 `RectTransform`；缺少层节点会自动补层。
 - 已有面板或加载中请求时 `ResetCanvas` 会拒绝切换，先关闭面板。
 - 自定义 Canvas 的渲染模式/相机由项目配置；EventSystem 缺失时框架会创建。
@@ -429,7 +429,7 @@ UIDiagnosticsSnapshot ui2 = all.UI;
 - 数据：`Runtime/Contracts/Settings/SettingsData.cs` / `SettingsEnums.cs`；
 - 服务：`Runtime/Core/Settings/SettingsService.cs`；
 - 面板：`Runtime/UI/UIMgr/SettingsPanel.cs`，运行时构建布局；
-- 打开：`services.UI.ShowPanelAsync<SettingsPanel>()`。
+- 打开：注入 `IUIService ui` 后调用 `await ui.ShowPanelAsync<SettingsPanel>()`。已持有启动根时可用 `root.UI`。
 
 支持音频/画面/显示/输入/语言/辅助功能/游戏/隐私分区，包含预览确认、15 秒回滚、恢复默认、键位改绑和多语言下拉。启动步骤为 `Services → Settings → Localization → UI`。详细扩展方式见 [设置系统](../Runtime/Core/Settings/README.md)。
 
@@ -464,7 +464,7 @@ services.Audio.PlayUniqueSound("Audio/Confirm");
 
 ### Q6.5 存档怎么用？
 
-`services.Saves.Save/Load/Exists/Delete`，槽名是纯文件名不带扩展名；数据放在 `persistentDataPath/Saves`。主文件损坏才回退 `.bak`，IO/权限错误直接抛出。 [存档文档](../Runtime/Save/StorageDataMgr/README.md)
+`services.Saves.Save/Load/Exists/Delete`，槽名是纯文件名不带扩展名；数据放在 `persistentDataPath/Saves`。默认 `FileSaveService` 在主档缺失、截断或内容损坏时回退 `.bak`，并尝试修复主档。主备都缺失返回 `null`，两份都损坏抛出 `InvalidDataException`。读取时的文件占用和权限错误直接传递。 [存档文档](../Runtime/Save/StorageDataMgr/README.md)
 
 ### Q6.6 WebGL 存档写不进去？
 
@@ -526,8 +526,8 @@ services.Input.Unbind("Jump", InputContexts.Gameplay);
 优先检查 VSync：
 
 - Unity 在 `QualitySettings.vSyncCount > 0` 时会忽略 `Application.targetFrameRate`；
-- 默认 `display.vsync = true`，只改帧率上限不会生效；
-- 当前设置服务在改帧率时会自动关闭 VSync，并在冲突时输出警告；
+- 默认 `display.vsync = true`。在启用垂直同步的桌面平台，直接改 `Application.targetFrameRate` 可能被忽略；
+- 通过设置服务更改 `display.frameRateLimit` 时会联动关闭 VSync。若随后再次启用 VSync，帧率上限仍可能被忽略；
 - `Application.targetFrameRate = -1` 是平台默认帧率，不保证真正无上限；
 - Android 还需检查 Optimized Frame Pacing / Adaptive Performance，实际 FPS 通常只能取刷新率的整数分频。
 
@@ -548,7 +548,7 @@ services.Input.Unbind("Jump", InputContexts.Gameplay);
 
 ### Q7.2 怎么打开日志控制台？
 
-在 `UPGameRoot` Inspector 打开“启动日志窗口”并保存场景，或运行时点击 FPS 按钮/调用 `UPGameRoot.logConsole.Show()`。F12 行为取决于宿主配置与控制器激活状态。
+在 `UPGameRoot` Inspector 打开“启动日志窗口”并保存场景。运行时可点击 FPS 按钮，或在控制台实例存在时调用 `root.logConsole.Show()`。`ToggleKey` 默认为 `KeyCode.None`，需要快捷键时在控制台上设置。
 
 ### Q7.3 诊断快照包含什么？
 
@@ -573,7 +573,7 @@ Unity Test Runner 选择 EditMode/PlayMode；完整测试适合隔离宿主，�
 
 ### Q8.2 当前测试基线是多少？
 
-以 `Framework Validation/VALIDATION.md` 和最新测试 XML 为准，不要在文档里长期写死历史用例数。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
+以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 154、414 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
 
 ### Q8.3 构建 Player 前必须做什么？
 
@@ -581,7 +581,7 @@ Unity Test Runner 选择 EditMode/PlayMode；完整测试适合隔离宿主，�
 
 ### Q8.4 Android 构建路径为什么失败？
 
-Android Tools 对工程路径有 ASCII 限制；工程路径含中文/空格可能失败。用纯 ASCII 路径构建或使用 CI 脚本。 [构建文档](../Editor/README.md)
+Android Tools 对工程路径有 ASCII 限制；框架会拒绝含中文等非 ASCII 字符的工程路径。使用纯 ASCII 路径，包含空格时在命令行加引号。CI 脚本也会执行这项检查。 [构建文档](../Editor/README.md)
 
 ### Q8.5 升级后场景出现 Missing Script 怎么办？
 

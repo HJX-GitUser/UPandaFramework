@@ -40,7 +40,7 @@
 - 旧场景中的旧面板组件会变成 Missing Script。执行菜单 `UPandaGF → Tools → 迁移日志面板（清理旧对象）`：会确认后删除名为 `Reporter` 且含 Missing Script 的对象，并为开启 `EnableDebugModel` 的 `UPGameRoot` 创建新的 `LogConsole` 子节点、写入 `logConsole`；也可在 Inspector 里关闭再打开“启动日志窗口”触发同一同步。
 - `UPGameRootEditor` 不再加载旧 `Images/*.png` 路径；项目自有图标由 `LogConsoleIconLoader` 从新模块的 `Icons/` 绑定。
 - 旧的编译期 `StreamingAssets/build_info` 写入钩子随旧编辑器脚本一起删除；需要构建时间请在构建流水线中自行记录（例如 `Application.buildGUID` 或 CI 环境变量）。
-- 运行时打开方式不变：`EnableDebugModel` 开启后点左上角 FPS 按钮；也可以直接调用 `UPGameRoot.logConsole.Show()`。
+- 运行时打开方式不变：`EnableDebugModel` 开启后点左上角 FPS 按钮；也可以直接调用 `root.logConsole.Show()`（先确认根实例和控制台均已就绪）。
 
 ## 旧代码引用
 

@@ -16,7 +16,7 @@
 
 ### 与 AssetBundle 模式共存
 
-`method` 只决定 `UPGameRoot` 启动时装配哪套资源后端，不会关掉 `ResourcesLoader`。`GameServices` 始终注入 `ResourcesLoader.Instance`，因此 `method = AssetBundle` 时仍可按下表混用：
+`method` 只决定 `UPGameRoot` 启动时装配哪套资源后端，不会关掉 `ResourcesLoader`。默认装配的 `AssetService` 同时接入 `ResourcesLoader.Instance` 和 `AssetsLoader`。替换 `GameServiceRegistry.Assets` 后，业务资源获取由该实现负责。使用默认实现时，即使 `method = AssetBundle` 也可以混用两种入口。
 
 | 调用 | AB 模式下的行为 |
 | --- | --- |
@@ -67,7 +67,7 @@ public static class IconLoading
 
 - Windows 等桌面平台的 Task 读取用文件 IO，Android 和 WebGL 用 UnityWebRequest。Android 的 APK 内部资源及 WebGL 的 URL 不适用同步 `File.Exists`。在这两个平台使用异步 API，`CheckFile` 的返回值只表示可以继续尝试读取。`StreamingAssetsLoader` 的读取没有超时与取消参数。 [StreamingAssetsLoader](StreamingAssetsLoadTool.cs)
 - `AssetLocation.Combine` 接收原始相对文件名，URL 路径按段编码，文件路径保留原始文件名。不要预先编码空格、`#` 或 `%`。`AssetLocation.AsUrl` 可把本地文件路径转换为文件 URL。 [AssetLocation.cs](AssetLocation.cs)
-- `PlatformStorage.AvailableSpaceAsync` 在 Windows 查询磁盘、在 Android 调用 `StatFs`、在 WebGL 查询当前站点的存储配额。WebGL 的同步文件写入在需要跨刷新保留时，应从 Unity 主线程等待 `PlatformStorage.FlushAsync()`。浏览器拒绝存储、配额不足或离开页面都可能影响提交。Android 的空间查询与 WebGL 的存储桥从 Unity 主线程调用。 [PlatformStorage.cs](PlatformStorage.cs) [WebGL 存储桥](../../Plugins/WebGL/UPandaStorage.jslib)
+- `PlatformStorage.AvailableSpaceAsync` 在 Windows 查询磁盘、在 Android 调用 `StatFs`、在 WebGL 查询当前站点的存储配额。WebGL 的同步文件写入在需要跨刷新保留时，应从 Unity 主线程等待 `PlatformStorage.FlushAsync()`。浏览器拒绝存储、配额不足或离开页面都可能影响提交。Android 的空间查询与 WebGL 的存储桥从 Unity 主线程调用。 [PlatformStorage.cs](../../Contracts/PlatformStorage.cs) [WebGL 存储桥](../../Plugins/WebGL/UPandaStorage.jslib)
 - `PlatformTasks.Delay` 在桌面使用 `Task.Delay`，在 WebGL 通过 Unity 帧循环等待真实时间。WebGL 的文件校验和复制仍占用主线程。 [PlatformTasks.cs](PlatformTasks.cs)
 
 ## 包和文件提交

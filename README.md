@@ -15,19 +15,19 @@ Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行�
 
 同一个项目只保留一种安装方式。UPM 项目需要运行包内测试时，在宿主 `Packages/manifest.json` 的顶层 `testables` 数组中加入 `com.upanda.framework`，保留已有条目。设置面板菜单会定位包内资源。源码项目可用该菜单在当前框架目录重新生成。详见[两种安装方式的验证](Tools/ci/README.md#验证两种安装方式)。
 
-要求 **Unity 2021.3 LTS 或更高**；2021.3.45f2c1 与 2022.3.53f1c1 均已编译并跑通 EditMode/PlayMode 回归。
+最低版本为 **Unity 2021.3 LTS**。0.9.4 在 2021.3.45f2c1 验证了完整的框架回归与太空场景双入口，在 2022.3.53f1c1 空白工程验证了 EditMode 和部分 PlayMode。
 
 [Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.4 升级检查](Documentation~/MIGRATION-0.9.md)
 
-> 优化计划与阶段性验证记录归档在框架外（维护者本地 `优化记录`），不随包发布。
+> 历史验证报告保存在框架仓库外，随包提供[测试说明和验证范围](Tests/README.md)。
 
 ## 集成到 Unity 项目
 1. 导入框架目录及 `.meta`，在 Package Manager 确认 uGUI、TextMeshPro、Input System 可用。源码安装时仅在使用虚拟相机集成时需要 Cinemachine 2.x。运行时输入后端按工程的 Active Input Handling 自动选择：启用新 Input System 时使用 `InputSystemBackend`，否则回退旧 Input Manager。0.8.2 起新后端支持方向键、小键盘/标点/系统键、鼠标侧键（Mouse3/4）与 `JoystickButton0–15` 手柄按钮；轴名仍只支持 `Vertical/Horizontal/Mouse X/Mouse Y/Mouse ScrollWheel`，自定义轴请迁移 `InputAction`。设置系统改键使用 `IInputService.Bind/Unbind/GetBindings` 与 `InputContexts` 常量。使用 HybridCLR 程序集加载、URP 效果或运行测试时，再核对对应宿主依赖。
-2. 在启动场景通过 `UPandaGF → 创建UPGameRoot` 创建根节点。菜单还会创建可选的 `GameLaunchExample`。每个应用只保留一条启动流程，将启动场景加入 Build Settings。
+2. 在启动场景通过 `UPandaGF → 创建UPGameRoot` 创建根节点。该菜单只添加根节点。需要示例时先导入 [Startup](Samples~/README.md)，手动挂载 `GameLaunchExample`。每个应用只保留一条启动流程，将启动场景加入 Build Settings。
 3. 在 Inspector 选择资源模式。编辑器直读使用 AssetDatabase；Player 可直接使用 `Resources` 目录，或使用 AssetBundle（先按目标平台打包并生成 `assetData.assetref`）。保存场景会把根配置导出到 `Assets/StreamingAssets/Data/GameRootConfig.json`。
-4. 在示例上设置 `firstScene`，或在自己的入口等待根就绪，再调用 `root.Services.Scenes.LoadAsync(...)`。AB 场景使用清单登记的完整路径。接入热更前，先验证随包资源能启动。
+4. 在 `GameLaunchExample` 上将 `firstScene` 改为工程中实际存在的场景路径，或在自己的入口等待根就绪，再调用 `root.Services.Scenes.LoadAsync(...)`。AB 场景使用清单登记的完整路径。接入热更前，先验证随包资源能启动。
 
-**Cinemachine**：UPM 安装会随包解析 `com.unity.cinemachine@2.10.3`，框架不强制引用其程序集，可直接使用 `CinemachineBrain` / `CinemachineVirtualCamera`。源码拷贝可按需手动安装同版本。适配器支持 2.x，升级到 3.x 前请检查业务及预制体对旧适配器的引用。设置系统的 `graphics.fieldOfView` 默认由 `SettingsCameraBinder` 作用于真实 `Camera`；若要驱动虚拟相机，可挂 `SettingsCinemachineBinder`，或在设置变更事件中读取该值并写入 `CinemachineVirtualCamera.m_Lens.FieldOfView`。
+**Cinemachine**：UPM 安装会随包解析 `com.unity.cinemachine@2.10.3`，可选适配器程序集 `UPandaGF.Cinemachine` 在检测到 2.x 时启用。业务 asmdef 直接使用 `CinemachineBrain` 或 `CinemachineVirtualCamera` 时需要引用 `Cinemachine`。源码拷贝可按需手动安装同版本。适配器支持 2.x，升级到 3.x 前请检查业务及预制体对旧适配器的引用。设置系统的 `graphics.fieldOfView` 默认由 `SettingsCameraBinder` 作用于真实 `Camera`；若要驱动虚拟相机，可挂 `SettingsCinemachineBinder`，或在设置变更事件中读取该值并写入 `CinemachineVirtualCamera.m_Lens.FieldOfView`。
 
 [启动与配置](Runtime/Composition/GameRoot/README.md) · [启动示例](Samples~/Startup/GameLaunchExample.cs) · [AssetBundle 打包](Editor/AssetBundleTools/README.md)
 
@@ -46,7 +46,7 @@ public static class AppEntry
 }
 ```
 
-`WaitUntilReadyAsync` 可等待已有的共享启动结果。调用者负责处理异常和自己的加载界面。接入了 `GameLaunchExample` 的场景由该示例负责首场景跳转。运行时实例化的业务对象用 `services.Inject(gameObject)` 补注入；已有场景消费者实现 `IGameServicesConsumer` / `IUIServiceConsumer`。 [服务装配](Runtime/Core/Services/README.md)
+`WaitUntilReadyAsync` 可等待已有的共享启动结果。调用者负责处理异常和自己的加载界面。接入了 `GameLaunchExample` 的场景由该示例负责首场景跳转。根节点会扫描场景中的 `IGameServicesConsumer` 和 `IUIServiceConsumer`。动态创建的对象用 `services.Inject(gameObject, root.UI)` 补注入。省略第二个参数时只注入游戏服务。 [服务装配](Runtime/Core/Services/README.md)
 
 ## 按场景选择启动方式
 
@@ -67,9 +67,9 @@ public static class AppEntry
 | `UPandaGF.Localization` | 本地多语言：内置/项目 catalog、JSON 表、系统语言与回退、语言切换事件。 |
 | `UPandaGF.Gameplay` / `.Tasks` / `.InteractiveScoring` / `.Replay` | 可选玩法模块；`autoReferenced = false`。 |
 | `UPandaGF.Cinemachine` | 可选的 Cinemachine 设置联动（`SettingsCinemachineBinder`）；依赖包内声明的 Cinemachine 2.10.3。 |
-| `UPandaGF.Runtime` | 组合根（UPGameRoot / GameServices / 日志控制台），引用全部运行时模块。 |
+| `UPandaGF.Runtime` | 组合根（UPGameRoot / GameServices / 日志控制台）。直接引用 Contracts、Core、Assets、UI、Audio、Save、Localization 和 Diagnostics。 |
 | `UPandaGF.Visuals` | Shader 目录边界，具体效果仍受渲染管线和材质配置约束。 |
-| `UPandaGF.Samples.*` | `Samples~` 内的可选示例（导入后才有 `UPandaGF.Samples.Startup` 等程序集）；模块内演示脚本为 `UPandaGF.Samples.*Demo`，`autoReferenced = false`，不会进入 Player。 |
+| `UPandaGF.Samples.*` | `Samples~` 内的可选示例（导入后才有 `UPandaGF.Samples.Startup` 等程序集）；模块内演示另有独立程序集。`autoReferenced = false` 只关闭预定义程序集的自动引用。场景、预制体或业务代码引用的运行时演示仍可进入 Player。 |
 | `UPandaGF.Editor` | Editor 工具，引用运行时与玩法模块，以及 ExcelDataReader DLL（MIT）。 |
 | `UPandaGF.Tests.EditMode` / `UPandaGF.Tests` | EditMode 单元测试与 PlayMode 集成回归。 |
 
@@ -100,7 +100,7 @@ public static class AppEntry
 
 ## 构建与发布
 
-框架的 Player 构建入口会对齐启动配置并执行 Unity 构建。发布前需要单独生成目标平台的 AB、主包和资源清单，使它们与 `bundleTarget`、`LoadAssetPath` 和首场景配置一致。编辑器直读和 Player 的资源来源不同，应分别验证首场景加载。CI 用 `FrameworkBuildPipeline.BuildFromCommandLine` 或 `Tools/ci/build-player.sh` 构建目标平台；Android 要求工程路径只含 ASCII 字符（Android Tools 限制）。 [构建入口](Editor/README.md) · [打包与发布](Editor/AssetBundleTools/README.md) · [CI 脚本](Tools/ci/README.md)
+框架的 Player 构建入口会对齐启动配置并执行 Unity 构建。使用随包 AssetBundle 时，需要单独生成目标平台的 AB、主包和资源清单，使它们与 `bundleTarget`、`LoadAssetPath` 和首场景配置一致。编辑器直读和 Player 的资源来源不同，应分别验证首场景加载。Actions 使用 `FrameworkBuildPipeline` 的平台方法。本地脚本 `build-player.ps1` 和 `build-player.sh` 调用 `BuildFromCommandLine`；Android 要求工程路径只含 ASCII 字符（Android Tools 限制）。 [构建入口](Editor/README.md) · [打包与发布](Editor/AssetBundleTools/README.md) · [CI 脚本](Tools/ci/README.md)
 
 资源内容更新由 `enableAssetUpdate` 控制，`GameLaunchExample` 的程序集加载由 `loadHotUpdateScripts` 独立控制。按发布需要启用并分别验收。导入随附示例时，按模块文档检查序列化引用和渲染管线。 [内容更新](Runtime/Assets/HotUpdate/README.md) · [示例索引](Samples~/README.md)
 
@@ -108,7 +108,7 @@ public static class AppEntry
 
 - 在 Unity Test Runner 中运行 EditMode 与 PlayMode。部分 fixture 会临时创建资源、AB 或修改构建场景，完整测试适合在隔离宿主运行。 [测试入口](Tests/README.md)
 - CI 脚本在 `Tools/ci/`：EditMode/PlayMode、结果 XML 校验（通过数须达到基线，失败、全跳过或不确定结果均拦截）与三平台构建；GitHub Actions 工作流见 `.github/workflows/ci.yml`。 [CI 说明](Tools/ci/README.md)
-- 优化计划与阶段性验证记录归档在框架外（维护者本地 `优化记录`，不随包发布）。Windows IL2CPP 与 WebGL 的历史探针来自隔离工程，Android 当轮完成 APK 构建。集成后在目标项目与设备上单独验收。
+- [0.9.4 验证范围](Tests/README.md#历史与发布验证)记录了两种安装方式、太空场景双入口和各平台的检查结果。Android 已完成 APK 构建和签名检查，仍需真机验收。
 - C# 与 Markdown 文件遵循仓库的编码和行尾配置。新增 Unity 资源或移动资源时保留正确的 `.meta`。运行时调用 UnityEditor API 要处于编辑器编译条件内。 [源码格式](.editorconfig)
 
 框架原创部分采用 MIT 许可。随仓库提供的第三方代码、库和资产遵循各自的许可。 [LICENSE](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

@@ -121,17 +121,17 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 ## 生命周期
 
 - 同路径并发打开共享一份加载和面板实例，只有首次成功打开执行 `OnOpen`；已打开时再次请求会置顶并调用 `OnRefresh(panelArg)`，不会重复执行 `OnOpen`。同一路径须对应一个面板类型和一个作用域；跨作用域或跨类型请求会记录错误并返回空。
-- 主动关闭或释放所属作用域会先从登记表移除面板，调用 `OnClose` 后销毁。加载中的请求关闭时会取消本地 CTS，等待者返回空；底层加载的迟到租约仍会归还。面板资源租约由实例销毁时归还，业务无需再手动卸载。外部直接销毁面板时也会清理记录并补调一次 `OnClose`。
+- 主动关闭或释放所属作用域会先从登记表移除面板，调用 `OnClose` 后按池化配置和剩余容量回收或销毁。取消加载中的请求时，管理器会取消已创建的资源请求令牌，等待者返回空；底层加载的迟到租约仍会归还。面板资源租约由实例销毁时归还，业务无需再手动卸载。外部直接销毁面板时也会清理记录并补调一次 `OnClose`。
 - `Shutdown()` 结束等待并销毁面板；当前实现会先对已打开面板调用 `OnClose()`，再销毁对象，单个面板回调异常会被隔离。
 - 默认隐藏的预制体会在绑定控件前被激活，确保 `Awake` 先完成控件缓存。`OnOpen` 内允许自关闭或重新打开；管理器会用记录身份复核，避免把已关闭实例当成功返回。`Awake/OnEnable` 阶段仍建议只做自身初始化，不要发起同路径打开/关闭。
 - 面板的 `Events`/`OpenEvents` 是 [`UIEventScope`](UIEventScope.cs)：实例级控件监听和 `AddCustomEventListener` 使用 `Events`，入池保留，清池或销毁时释放。业务订阅在 `OnOpen` 中登记到 `OpenEvents`，关闭时释放，出池激活前创建新作用域。`OnRefresh` 沿用本次作用域，无需重复绑定。`BasePanel` 的控件缓存现在一次遍历完成，并支持 TMP_InputField、TMP_Dropdown、Scrollbar、ToggleGroup。
 
 ## 面板池与诊断
 
-- `[UILoadInfo(..., pool = true)]` 的面板关闭后不销毁，而是从层级移入 `UIPanelPool`；再次打开优先复用实例和控件缓存。
+- `[UILoadInfo(..., pool = true)]` 的面板在关闭时尝试移入 `UIPanelPool`。池已满或禁用时会销毁实例，命中时复用实例和控件缓存。
 - `UIManager.MaxPooledPerPath` 控制每个路径的空闲实例上限（默认 2，`0` 关闭缓存）。通过该属性调低上限时立即移出超额实例。关闭面板时解除本次打开的作用域登记，复用时重新登记。
 - `UIManager.ClearPanelPool()` 只清空空闲实例，保留已打开面板与加载请求。`UPGameRoot` 收到低内存通知时清空所属 UI 的空闲池。独立入口可自行调用。热更重置和关闭管理器也会清池。Unity 延迟销毁对象，检查预制体租约归还时请等到销毁完成。
-- 复用实例保留 `Events` 控件绑定；每次关闭释放 `OpenEvents` 并调用 `OnClose`，每次打开重新调用 `OnOpen`。业务订阅应放在 `OpenEvents`，不要放进 `Events`。
+- 复用实例保留 `Events` 控件绑定；每次关闭先调用 `OnClose`，随后释放 `OpenEvents`，每次打开重新调用 `OnOpen`。业务订阅应放在 `OpenEvents`，不要放进 `Events`。
 - `UIManager.CaptureDiagnostics()` 返回 `UIDiagnosticsSnapshot`，包含面板状态/层级/排序/模态/暂停/池标记、加载与打开耗时、池命中/未命中/创建/回收/销毁；`FrameworkDiagnostics.Capture(root).UI` 和日志控制台诊断页也会展示。
 
 ## 数据绑定与安全区
@@ -156,13 +156,16 @@ UIBinder.AddTo(OpenEvents, UIBinder.BindToggle(muteToggle, muted));
 
 - [`UISettingItem`](UISettingItem.cs) 是设置行的视图描述（Key/Label/Description/控件类型/Observable/选项/范围），不依赖 `ISettingsService`；业务 Presenter 负责把设置服务包装成 `BoolObservable`/`FloatObservable`/`IntObservable`/`StringObservable`。
 - [`UISettingList`](UISettingList.cs) 按控件类型从行池取用行预制体；同索引同类型只重新绑定（不重新实例化），控件类型变化时换行，行数减少时回到池中。`CreatedRows`/`ReusedRows`/`ReleasedRows`/`PooledRows` 用于诊断复用效果。
-- 行预制体根节点挂 [`UISettingToggleRow`](UISettingRows.cs)/`UISettingSliderRow`/`UISettingDropdownRow`/`UISettingButtonRow`/`UISettingReadOnlyRow`；`Key` 未单独注册时回退到 Button 行。`Label`/`Value`/`Description` 可按名称自动查找，uGUI Text 与 TMP_Text 都支持。
+- 行预制体根节点挂 [`UISettingToggleRow`](UISettingRows.cs)/`UISettingSliderRow`/`UISettingDropdownRow`/`UISettingButtonRow`/`UISettingReadOnlyRow`；`UISettingList` 把 `Key` 归入 `Button`，两者共用行预制体和池。`Label`/`Value`/`Description` 可按名称自动查找，uGUI Text 与 TMP_Text 都支持。
 - Slider 支持 Min/Max/Step 吸附与数值文本；Dropdown 选项来自描述；Button/Key 的点击由 `Action` 承接。行的 `Bind` 会先释放上一次订阅，池化复用不会叠加监听。
 - [`UIItemPool`](UIItemPool.cs) 是不限于设置面板的通用行池，也可用于背包/任务等滚动列表；空闲上限、清理与计数见代码。
-- 框架内置系统设置面板：[`SettingsPresenter`](SettingsPresenter.cs) 把 `ISettingsService` 描述表转成 `UISettingItem`（含键位捕获、预览确认、分区过滤）；[`SettingsPanel`](SettingsPanel.cs) 在运行时构建布局，预制体只需根节点（`Resources/UI/SettingsPanel`）。打开方式 `services.UI.ShowPanelAsync<SettingsPanel>()`，新增设置项不需要改面板。
+- 框架内置系统设置面板：[`SettingsPresenter`](SettingsPresenter.cs) 把 `ISettingsService` 描述表转成 `UISettingItem`（含键位捕获、预览确认、分区过滤）；[`SettingsPanel`](SettingsPanel.cs) 在运行时构建布局，预制体只需根节点（`Resources/UI/SettingsPanel`）。内置面板自行创建行，下面的 `UISettingList` 示例适用于自定义面板。通过注入的 `IUIService ui` 调用 `await ui.ShowPanelAsync<SettingsPanel>()`，新增设置项不需要改面板。
 
 ```csharp
-UISettingList list = settingsPanel.GetComponentInChildren<UISettingList>();
+// 在自定义面板的子节点添加 UISettingList，先在 Inspector 注册 Slider 和 Dropdown 行。
+// toggleRowPrefab 引用 Toggle 行预制体根节点上的 UISettingToggleRow。
+UISettingList list = GetComponentInChildren<UISettingList>(true);
+if (list == null) return;
 list.SetRowPrefab(UISettingControl.Toggle, toggleRowPrefab); // 也可在 Inspector 注册
 list.SetItems(new[]
 {
@@ -181,11 +184,16 @@ list.SetItems(new[]
 - 与 [`UISafeArea`](UISafeArea.cs) 组合覆盖 0.8–1.3 缩放、刘海屏与 21:9。
 
 ```csharp
+// 在自定义 BasePanel 的 OnOpen 中登记。内置 SettingsPanel 已处理返回。
+// DisposableAction 来自 UPandaGF.Core，随本次关闭解除订阅。
 navigator.SetDefault(firstButton);
-navigator.BackRequested += () => UI.ClosePanel<SettingsPanel>();
+var current = navigator;
+System.Action onBack = () => UI.ClosePanel(GetType());
+current.BackRequested += onBack;
+OpenEvents.Add(new DisposableAction(() => current.BackRequested -= onBack));
 
-// 面板的输入控制器里：
-if (services.Input.GetButtonDown("Cancel", "UI")) navigator.Cancel();
+// 以下逻辑放在输入控制器中。已有 UIFocusInputBinder 时跳过，避免重复派发。
+if (services.Input.GetButtonDown("Cancel", InputContexts.UI)) navigator.Cancel();
 ```
 
 ## 渲染管线适配

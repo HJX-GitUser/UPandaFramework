@@ -4,14 +4,14 @@
 
 ## 装配
 
-`UPGameRootEditor` 在 `config.EnableDebugModel = true` 时会在 `DebugerInit` 子物体下创建 `LogConsole` 节点，并写入 `UPGameRoot.logConsole`。运行时点击左上角 FPS 按钮即可打开/关闭。也可以手动挂载：
+`UPGameRootEditor` 在 `config.EnableDebugModel = true` 时会在 `DebugerInit` 子物体下创建 `LogConsole` 节点，并写入 `UPGameRoot.logConsole`。运行时点击左上角 FPS 按钮即可打开。关闭时用面板按钮或调用 `Hide()`。也可以手动挂载：
 
 ```csharp
 var console = gameObject.AddComponent<UPandaLogConsole>();
 console.Show();
 ```
 
-`UPGameRoot.logConsole` 为空且 `EnableDebugModel` 开启时，运行时会自动创建文本模式实例；正式包建议关闭 `EnableDebugModel`。日志/诊断模块 `UPandaGF.Diagnostics` 的 `Auto Referenced`（`autoReferenced: true`）默认开启；`UPandaLogConsole` 组件位于 `UPandaGF.Runtime`，两个程序集均无需手动添加引用，`FrameworkConventionValidator` 会校验 `UPandaGF.Diagnostics` 的开关。
+`UPGameRoot.logConsole` 为空且 `EnableDebugModel` 开启时，运行时会先查找根节点下已有的控制台，找不到才创建文本模式实例；正式包建议关闭 `EnableDebugModel`。日志/诊断模块 `UPandaGF.Diagnostics` 的 `Auto Referenced`（`autoReferenced: true`）默认开启；`UPandaLogConsole` 组件位于 `UPandaGF.Runtime`，预定义程序集可自动引用这两个程序集。自定义 asmdef 需按使用的类型添加对应引用。`FrameworkConventionValidator` 会校验 `UPandaGF.Diagnostics` 的开关。
 
 通过 UPM/Git URL 导入时，项目不一定已经定义 `OPEN_PLOG`，场景里也可能没有序列化控制台。编辑器同步不再依赖 `OPEN_PLOG`，并去掉了对只读包设置脚本执行顺序的操作；若场景仍缺少控制台，`DebugerInit` 会在 `EnableDebugModel` 开启且根节点就绪后自动创建文本模式实例。需要图标时，在 `UPGameRoot` Inspector 重新同步一次即可。
 

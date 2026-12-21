@@ -1,6 +1,6 @@
 # UPandaFramework CI
 
-本目录提供与平台无关的 Unity 批处理脚本，GitHub Actions 工作流在仓库根目录 `.github/workflows/ci.yml`。目标是让“编译 / EditMode / PlayMode / Windows / Android / WebGL”在 CI 与本地用同一条命令，并同时检查 Unity 退出码与完整 NUnit 报告。
+本目录提供与平台无关的 Unity 批处理脚本，GitHub Actions 工作流在仓库根目录 `.github/workflows/ci.yml`。Actions 通过 GameCI 运行测试和构建，本地脚本直接调用 Unity。两者使用相同的 NUnit 报告判定规则和构建产物检查。
 
 ## 前置条件
 
@@ -31,7 +31,7 @@ UPM 模式把相对 `Packages/manifest.json` 的 `file:../../framework` 加入 d
 
 | 脚本 | 用途 |
 | --- | --- |
-| `sync-package.ps1` / `.sh` | 把本包镜像到宿主工程 `Assets/upanda-framework`（排除 `.git`/`Library`/`Temp`/`Logs`/`obj`）。 |
+| `sync-package.ps1` / `.sh` | 把本包镜像到宿主工程 `Assets/upanda-framework`（排除 Git 元数据和包根缓存，保留嵌套的资源目录）。 |
 | `invoke-unity.ps1` | 只管理本次启动的进程。完整报告写入后最多等待 60 秒退出，总超时仍生效。保留 Unity 项目锁。 |
 | `run-tests.ps1` / `.sh` | 运行 EditMode 或 PlayMode 并检查进程退出码、结果 XML。`-MinTotal`/`MIN_TOTAL` 可设实际通过数下限。 |
 | `check-test-results.ps1` / `.sh` | 按 NUnit XML 判定每份报告，汇总通过数后检查基线。 |
@@ -47,6 +47,8 @@ PowerShell 脚本执行策略受限时，用 `powershell -ExecutionPolicy Bypass
 每份报告的 `result` 必须是 `Passed`，`passed` 至少为 1，`failed` 与 `inconclusive` 都须为 0。计数必须完整且总数相符。目录中任何一份空报告、全跳过报告或无效 XML 都会导致失败。允许部分跳过，`-MinTotal` 和 `--min` 比较所有报告的通过数之和。例如，基线为 414 时，413 通过加 1 跳过会失败，414 通过加 1 跳过可通过。即便报告通过，异常退出或超时也会导致脚本失败。
 
 Bash 版需要 Python 3.7+，默认使用 `python3`，可用环境变量 `PYTHON` 指定解释器。PowerShell 版使用 .NET XML 解析器。安装 Bash、PowerShell 和 Python 后，在仓库根目录执行 `python3 Tools/ci/test_check_results.py` 可对两套检查器运行相同样本。
+
+本地 `run-tests.ps1` 和 `run-tests.sh` 没有传入 `-assemblyNames`，默认下限为 0，仍要求每份报告至少有一项通过。宿主自带测试也会计数。复核框架基线时，应与 Actions 一样在 Unity 测试命令中按程序集筛选，EditMode 用 `UPandaGF.Tests.EditMode`，PlayMode 用 `UPandaGF.Tests`，再分别校验通过数。
 
 ## 本地用法（Windows）
 
@@ -117,7 +119,8 @@ bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
 `.github/workflows/ci.yml` 需要配置：
 
 - 仓库变量 `UNITY_PROJECT_REPOSITORY`：宿主 Unity 工程仓库（`owner/repo`）。
-- Secret `HOST_PROJECT_TOKEN`（私有宿主仓库时）与 `UNITY_LICENSE`。
+- 私有宿主仓库需提供有读取权限的 `HOST_PROJECT_TOKEN`。Unity 授权见上方前置条件。
+- 若 GameCI 默认镜像没有对应的中国版编辑器，请配置 `UNITY_IMAGE_2021_3`、`UNITY_IMAGE_2022_3` 指向匹配版本的镜像。
 
 工作流行为：
 
@@ -127,13 +130,13 @@ bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
 4. 测试 XML 与构建日志作为 artifact 上传；
 5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。
 
-> 未配置宿主仓库时，`test`/`build` 作业会在“检出宿主工程”一步失败并提示配置 `UNITY_PROJECT_REPOSITORY`；`package` 元数据校验仍可独立通过。
+> 未配置宿主仓库时，`test` 作业会在检出前提示配置 `UNITY_PROJECT_REPOSITORY` 并失败，依赖测试成功的 `build` 作业会跳过；`package` 元数据校验仍可独立通过。
 
 ## 中国版 Unity 镜像
 
 GameCI 官方镜像只覆盖国际版 Unity；中国版（`2021.3.45f2c1`、`2022.3.53f1c1` 这类带 `c1` 的版本）需要自建镜像并在工作流里指定：
 
-1. 用 Unity Hub 安装对应中国版编辑器与目标平台模块（Windows/Android/WebGL），在 Linux 或 Windows 容器里制作镜像（可参考 GameCI 的 `unityci/editor` 构建脚本）。
+1. 用 Unity Hub 安装对应中国版编辑器与目标平台模块（Windows/Android/WebGL），为当前 `ubuntu-latest` 运行器制作 Linux 容器镜像（可参考 GameCI 的 `unityci/editor` 构建脚本）。
 2. 推送到可被 Actions 拉取的仓库（GHCR / 私有 registry，私有需配置 `docker login` 步骤）。
 3. 在仓库 **Variables** 中设置：
    - `UNITY_IMAGE_2021_3`：例如 `ghcr.io/<owner>/unity-2021.3.45f2c1:latest`

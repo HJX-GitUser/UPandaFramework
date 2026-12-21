@@ -10,7 +10,7 @@
 
 1. `Package Manager → UPandaFramework → Samples → Settings → Import`；
 2. 菜单 **UPandaGF/示例/创建设置系统示例场景**，生成
-   `Assets/UPandaFrameworkDemos/Settings/SettingsDemo.unity`；
+   `Assets/UPandaFrameworkDemos/Settings/SettingsDemo.unity`。同名文件已存在时 Unity 会生成唯一文件名。
 3. 打开场景并 Play。等 `UPGameRoot` 初始化完成后，左上角出现示例面板；
 4. 点「打开设置」进入框架设置面板；点「推荐设置」演示批量修改 + 提交预览；点「恢复默认」回到默认值。
 
@@ -37,7 +37,7 @@
 
 ## 扩展说明
 
-- 新增设置项只需改 `SettingsData` + `SettingsRegistry`，本示例与设置面板都不需要修改；
+- 新增设置项时先补 `SettingsData` 字段、`SettingsRegistry` 描述和对应的应用逻辑。可复用现有控件的设置由面板按描述生成，见[扩展步骤](../../Runtime/Core/Settings/README.md)。
 - 业务自己的消费点应该放在设置变更事件里（或每帧读 `Current` 快照），不要直接改平台 API；
 - 语言已接入本地化：设置面板语言下拉可切换“跟随系统 + 内置/项目语言”，场景 `LocalizedText` 自动刷新；
 - 音频已注册 Master/Music/SFX/UI/Voice 与失焦静音；框架默认应用器只写 AudioListener/两通道，完整五通道需在场景挂 `SettingsAudioMixerBinder` 并指定 AudioMixer。

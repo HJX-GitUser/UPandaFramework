@@ -17,4 +17,4 @@
 - 环绕模式的鼠标轴通过 `InputBackendFactory.Create()` 的后端读取（0.8.2 起），新旧输入工程都可用，但仍绕过 `IInputService` 的动作上下文与暂停屏蔽；需要暂停时屏蔽环绕输入的项目应改为经 `IInputService` 读取。
 - 前后最高速度字段限制对应方向继续施加驱动扭矩，外力和坡度仍可使车体超过该值。
 
-用 `UPandaGF → Runtime → VehicleSystem → 创建驾驶示例场景（新建场景）` 生成驾驶场景。检查前进中按倒车、倒车中按前进、手刹和三种视角切换。项目交付的框架目录没有现成驾驶场景。 [场景生成器](../../../Editor/VerticalSceneEditor/VerticalSceneDemoBuilder.cs)
+用 `UPandaGF → Runtime → VehicleSystem → 创建驾驶示例场景（新建场景）` 生成驾驶场景。生成器在宿主 `Assets/upanda-framework/Runtime/Game/VehicleSystem/Demo/` 下创建 `VerticalSceneDemo.unity`，重名时自动改名，材质写入同目录的 `Materials/`。检查前进中按倒车、倒车中按前进、手刹和三种视角切换。项目交付的框架目录没有现成驾驶场景。 [场景生成器](../../../Editor/VerticalSceneEditor/VerticalSceneDemoBuilder.cs)

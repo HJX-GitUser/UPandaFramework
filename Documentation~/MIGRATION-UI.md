@@ -1,7 +1,7 @@
 # UI 框架迁移指南（0.8 → 0.9）
 
 > 适用于从 `UI Phase 0/1`（0.8.0 工作树）及更早版本升级到当前 UI Phase 4/5 的项目。
-> 旧 API 仍保留到 1.0；本指南按“不改可运行 → 推荐改法”组织。
+> `UIManager.Instance` 已移除，旧调用必须迁移。层级枚举的旧名和部分面板方法仍可用，见下文。
 
 ## 1. UIManager 不再是单例
 
@@ -11,7 +11,7 @@
 UIManager.Instance.ShowPanelAsync<SettingsPanel>();
 ```
 
-新代码实现 `IUIServiceConsumer`（场景组件）或从 `UPGameRoot.UI` 取服务：
+场景组件实现 `IUIServiceConsumer`，等 `ConfigureUi` 注入后再打开。也可以从已就绪的根实例取得 `root.UI`。以下代码返回句柄供调用方在需要时关闭。
 
 ```csharp
 public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
@@ -19,10 +19,9 @@ public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
     private IUIService ui;
     public void ConfigureUi(IUIService service) { ui = service; }
 
-    public async Task OpenAsync()
+    public Task<UIPanelHandle<SettingsPanel>> OpenAsync()
     {
-        UIPanelHandle<SettingsPanel> handle = await ui.OpenAsync<SettingsPanel>();
-        if (handle != null) await handle.CloseAsync();
+        return ui.OpenAsync<SettingsPanel>();
     }
 }
 ```
@@ -33,7 +32,7 @@ public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
 
 | 阶段 | 调用时机 | 说明 |
 | --- | --- | --- |
-| `Awake` / `OnAwake` | 实例创建/池复用时一次 | 只做自身初始化、控件缓存；此时 `UI`/`Services` 尚未注入 |
+| `Awake` / `OnAwake` | 每个实例仅一次，池复用时跳过 | 只做自身初始化、控件缓存；此时 `UI`/`Services` 尚未注入 |
 | `OnOpen` | 每次成功打开 | 应用参数、刷新显示；`OpenEvents` 可用 |
 | `OnRefresh` | 已打开时再次请求 | 只置顶+刷新，不重复 `OnOpen` |
 | `OnPause` / `OnResume` | 被上层模态遮挡/恢复 | 停输入、动画、计时器 |
@@ -41,7 +40,7 @@ public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
 
 必须实现抽象的 `OnOpen(object panelArg = null)` 与 `OnClose()`。`OnAwake` 是可选的 `protected override`。
 
-> 注意：`BasePanel.Awake` 负责一次性控件缓存与事件登记，业务不要覆盖 `Awake`；如需初始化重写 `OnAwake`。
+> 注意：`BasePanel.Awake` 负责一次性控件缓存并调用 `OnAwake`，业务不要覆盖 `Awake`；如需初始化重写 `OnAwake`。
 
 ## 3. 层级枚举
 
@@ -79,7 +78,8 @@ public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
 Task<UIPanelHandle<SettingsPanel>> opening = ui.OpenAsync<SettingsPanel>(arg);
 // 用户立刻关闭
 ui.ClosePanel<SettingsPanel>();
-var handle = await opening; // null：已取消，不是异常
+var handle = await opening;
+// 加载中关闭会得到 null。若已先完成打开，返回的句柄可能已关闭，使用前检查 handle?.IsOpen。
 ```
 
 ## 5. 事件自动解绑
@@ -92,7 +92,7 @@ settings.Changed += OnSettingsChanged;
 // OnClose 里手动 RemoveListener/退订，容易漏
 ```
 
-新写法使用面板作用域：
+新写法在面板作用域内登记。这里假设面板实现了总线消息对应的 `IEventListener<T>`，`settings` 是 `ISettingsService`，`OnSettingsChanged` 接受 `SettingsChange`。`DisposableAction` 位于 `UPandaGF.Core`。
 
 ```csharp
 protected override void OnAwake()
@@ -106,11 +106,13 @@ public override void OnOpen(object panelArg = null)
     // 每次打开登记，关闭/池化复用时自动释放
     OpenEvents.Listen(slider.onValueChanged, OnVolumeChanged);
     OpenEvents.Subscribe(bus, this);
-    OpenEvents.Add(settings.Changed.Subscribe(OnSettingsChanged));
+    var source = settings;
+    source.Changed += OnSettingsChanged;
+    OpenEvents.Add(new DisposableAction(() => source.Changed -= OnSettingsChanged));
 }
 ```
 
-`OnClose` 会自动 `Dispose` `OpenEvents`；`OnDeinit`/销毁时会释放 `Events`。不要在 `OnClose` 里重复退订同一事件；自定义 `IDisposable` 可直接 `OpenEvents.Add`。
+框架在 `OnClose` 后释放 `OpenEvents`。回到池中时保留 `Events`，实例退出复用或销毁时再释放。不要在 `OnClose` 里重复退订同一事件；自定义 `IDisposable` 可直接 `OpenEvents.Add`。
 
 `UIManager.AddCustomEventListener` 静态版本仍保留；面板内优先用 `Events.Add`/`BasePanel.AddCustomEventListener`，它们会随面板释放。
 
@@ -122,7 +124,7 @@ public override void OnOpen(object panelArg = null)
 
 - 关闭后实例移入池，再次打开优先复用；`UIManager.MaxPooledPerPath` 控制空闲上限（默认 2，0 关闭）。
 - 每次关闭调用 `OnClose` 并释放 `OpenEvents`；每次打开重新 `OnOpen`。
-- 池化面板必须在 `OnClose`/`OnAwake` 重置可见状态（滚动位置、动画、计时器、临时文本），不要留下上次数据。
+- 每次在 `OnOpen` 重置滚动位置、动画和临时文本，在 `OnClose` 停止计时器。`OnAwake` 只负责实例首次初始化。
 - 业务订阅放 `OpenEvents`，不要放 `Events`；否则复用时仍持有旧监听。
 
 ## 7. 数据绑定
@@ -139,7 +141,7 @@ public override void OnOpen(object panelArg = null)
 {
     UIBinder.AddTo(OpenEvents, UIBinder.BindToggle(muteToggle, muted));
     UIBinder.AddTo(OpenEvents, UIBinder.BindSlider(volumeSlider, volume));
-    UIBinder.AddTo(OpenEvents, UIBinder.BindText(volumeLabel, volume, v => (v * 100f).ToString("0") + "%"));
+    OpenEvents.Add(volume.Subscribe(v => volumeLabel.text = v.ToString("P0"), invokeCurrent: true));
 }
 ```
 
@@ -150,10 +152,12 @@ public override void OnOpen(object panelArg = null)
 
 ## 8. 动态列表与设置行
 
-设置面板不再为每个设置项写 `if`：用描述表 + 行池。
+自定义面板可在子节点添加 `UISettingList`，先在 Inspector 注册 Toggle、Slider、Dropdown 三种行预制体，再传入描述表。内置 `SettingsPanel` 按描述动态创建行，无需挂载此列表。
 
 ```csharp
-UISettingList list = GetControl<UISettingList>("SettingList");
+// UISettingList 是 MonoBehaviour，不能传给要求 UIBehaviour 的 GetControl<T>。
+UISettingList list = GetComponentInChildren<UISettingList>(true);
+if (list == null) return;
 list.SetItems(new[]
 {
     UISettingItem.CreateToggle("audio.mute", "静音", muted),
@@ -162,12 +166,14 @@ list.SetItems(new[]
 });
 ```
 
-- 行预制体根节点挂 `UISettingToggleRow`/`UISettingSliderRow`/`UISettingDropdownRow`/`UISettingButtonRow`/`UISettingReadOnlyRow`，在 `UISettingList` Inspector 注册；`Key` 未注册时回退 Button 行。
+- 行预制体根节点挂 `UISettingToggleRow`/`UISettingSliderRow`/`UISettingDropdownRow`/`UISettingButtonRow`/`UISettingReadOnlyRow`，在 `UISettingList` Inspector 注册；`Key` 与 `Button` 共用同一个注册位置，请为两者配置 Button 行。
 - 新增设置项只加一条描述；控件类型变化时换行，行数减少时回收。
 - `UIItemPool` 是通用行池，也可用于背包/任务列表。
-- UI 框架不依赖 `ISettingsService`；Presenter 负责把设置服务包装成 Observable 并写回。
+- 行描述 `UISettingItem` 不依赖 `ISettingsService`；Presenter 负责把设置服务包装成 Observable 并写回。
 
 ## 9. 焦点与缩放
+
+以下示例适用于自定义 `BasePanel`。内置 `SettingsPanel` 已处理返回并自动添加 `UIFocusInputBinder`，无需重复订阅。
 
 ```csharp
 [SerializeField] private UIFocusNavigator navigator;
@@ -175,7 +181,10 @@ list.SetItems(new[]
 public override void OnOpen(object panelArg = null)
 {
     navigator.SetDefault(firstButton);
-    navigator.BackRequested += () => UI.ClosePanel<SettingsPanel>();
+    var current = navigator;
+    System.Action onBack = () => UI.ClosePanel(GetType());
+    current.BackRequested += onBack;
+    OpenEvents.Add(new DisposableAction(() => current.BackRequested -= onBack));
 }
 ```
 
@@ -205,15 +214,15 @@ public override void OnOpen(object panelArg = null)
 - [ ] 手动 `AddListener`/`RemoveListener` 已迁移到 `Events`/`OpenEvents`（或确认成对且覆盖所有路径）。
 - [ ] 池化面板的 `OnClose`/`OnAwake` 会重置滚动、动画、计时器与临时文本。
 - [ ] 模态面板的 `OnPause`/`OnResume` 能停止/恢复输入与计时器。
-- [ ] 设置面板用描述表 + 行池，不再新增 `if (key == ...)`。
+- [ ] 自定义设置列表按描述表显示行，检查复用后旧订阅是否已释放。
 - [ ] 手柄焦点、返回键、UI 缩放与安全区在目标设备复测。
 - [ ] 运行 `UPandaGF/UI/校验面板配置`，0 error。
 
 ## 12. 已知限制
 
-- 旧 `panelDic` 仍为公开字段以兼容读取，1.0 前会收口；新代码用 `GetPanel`/`GetOpenPanels`。
+- 旧 `panelDic` 仍为公开字段以兼容读取。新代码用 `GetPanel`/`GetOpenPanels`。
 - `UIPanelHandle` 关闭后 `Panel` 为 null；不要缓存 `Panel` 引用越过关闭。
 - HybridCLR 的 AOT 元数据/泛型注册仍由宿主启动流程负责；热更面板按 `RegisterPanels`/`RegisterPanel` 注册。
 - Input System-only 宿主仍需用 `InputSystemUIInputModule`（UIManager 会尝试替换旧模块）。
 - AssetBundle 预制体存在性不在编辑器校验器里检查，需在打包清单阶段验证。
-- `Framework Validation` 工程为保证宿主脚本编译保留了 3 个 asmdef 的 `autoReferenced=true`；同步包时不要用 `sync-package` 的 `/MIR` 覆盖，或同步后改回。
+- 宿主使用自定义 asmdef 显式引用 `UPandaGF.UI` 和实际使用的依赖。源码同步会覆盖目标包目录，请把业务改动留在宿主的独立目录。

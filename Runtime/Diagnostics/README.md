@@ -46,10 +46,10 @@ services.Log.LogException(exception);
 
 | 面板 | 使用方式 | 数据路径 |
 | --- | --- | --- |
-| 日志控制台 | 在 `UPGameRoot` Inspector 打开“启动日志窗口”，保存场景后自动创建 `logConsole`；运行时点 FPS 按钮或调用 `UPGameRoot.logConsole.Show()`。 | 直接捕获 Unity 日志，有独立队列、日志保留预算与框架诊断页。 |
+| 日志控制台 | 在 `UPGameRoot` Inspector 打开“启动日志窗口”，保存场景后自动创建 `logConsole`；运行时点 FPS 按钮或调用 `root.logConsole.Show()`（先确认根实例和控制台均已就绪）。 | 直接捕获 Unity 日志，有独立队列、日志保留预算与框架诊断页。 |
 | uGUI 日志面板 | 使用 `UPandaGF → 日志系统 → UGUI日志面板创建器` 生成预制体，按面板需要设置日志文件路径。 | 可跟读日志文件并展示、过滤、导出。大量积压会在一次更新中取走队列并重建文本，适合调试。 |
 
-`EnableDebugModel` 和 `showFPS` 控制显示。`UPGameRoot.Config` 仍返回防御性副本（每次访问都会复制，适合诊断/低频读取）；`DebugerInit` 只在初始化时取一次 `EnableDebugModel`，更新/绘制路径不再触发配置 JSON 往返。运行中切换该开关需要重新进入播放。uGUI 面板的 `F12`/错误自动弹出依赖管理器保持激活，面板内容单独显示/隐藏。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
+`EnableDebugModel` 和 `showFPS` 控制显示。`UPGameRoot.Config` 仍返回防御性副本（每次访问都会复制，适合诊断/低频读取）；`DebugerInit` 只在初始化时取一次 `EnableDebugModel`，更新/绘制路径不再触发配置 JSON 往返。运行中切换该开关需要重新进入播放。uGUI 面板的快捷键和错误自动弹出依赖管理器保持激活。默认 `ctrlRequired = true`，快捷键为 `Ctrl + F12`，使用旧输入接口，仅启用新 Input System 时需另行接入。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
 
 ## 诊断和验证
 

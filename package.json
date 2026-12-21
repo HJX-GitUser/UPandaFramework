@@ -12,7 +12,7 @@
   "samples": [
     {
       "displayName": "Startup",
-      "description": "UPGameRoot 启动流程与 OnLoadComplete 回调示例。",
+      "description": "监听 GFLoadedEvent 和 GFLoadedFailedEvent，演示启动进度与首场景加载。",
       "path": "Samples~/Startup"
     },
     {

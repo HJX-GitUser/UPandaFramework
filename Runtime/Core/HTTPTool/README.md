@@ -1,6 +1,6 @@
 # HTTP 请求
 
-`HttpManager` 实现 `IHttpService`，由 `GameServices` 创建并持有（不再有静态单例）。内部 `HttpClient` 管理队列与原生请求；`HttpPack` 保存单次请求的配置、回调和状态。业务优先使用 `services.Http` 的 Task 契约；需要逐帧进度、`OnRetry` 或自定义数据包时再使用具体 `HttpManager`。文件下载及分块落盘使用 [Downloader](../../Assets/DownloadMgr/README.md)。
+`HttpManager` 实现 `IHttpService`，默认由 `GameServices` 创建并持有。启动时也可以通过 `GameServiceRegistry.Http` 注入外部实现。内部 `HttpClient` 管理队列与原生请求；`HttpPack` 保存单次请求的配置、回调和状态。业务优先使用 `services.Http` 的 Task 契约；需要逐帧进度、`OnRetry` 或自定义数据包时再使用具体 `HttpManager`。文件下载及分块落盘使用 [Downloader](../../Assets/DownloadMgr/README.md)。
 
 ## 快速接入（Task 契约）
 
@@ -10,6 +10,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityEngine;
 using UPandaGF;
 
 public sealed class ProfileRequest : MonoBehaviour, IGameServicesConsumer
@@ -57,7 +58,7 @@ var result = await services.Http.PostAsync<LoginResponse>(url, body, options);
 需要逐帧进度或自定义数据包时，使用具体实现：
 
 ```csharp
-var manager = (HttpManager)services.Http;
+if (!(services.Http is HttpManager manager)) return; // 自定义实现请使用接口提供的请求方法
 var pack = manager.CreateRequest<string>(HttpRequestType.Post, url, json);
 pack.Headers["Authorization"] = "Bearer " + token;
 pack.Timeout = 10;

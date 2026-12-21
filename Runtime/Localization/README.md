@@ -83,17 +83,17 @@ UI：
    `localization.projectCatalogPath = "LocalizationProject/catalog"`（Resources 模式）。
 3. 运行后设置面板语言行出现该语言；也可直接 `SetLocale("ja")`。
 
-CSV 首列为 `key`，其余列为语言码；缺失翻译/占位符不一致会被校验拦下。
+CSV 首列为 `key`，其余列为语言码。缺少翻译会产生警告，重复 key 或数字占位符校验失败会阻止导入。空译文会写入语言表，查到空字符串时不会继续回退。详见 [CSV 工具](../../Editor/Localization/README.md)。
 
 ## 缺失与回退
 
 - 查找链：当前语言 → `fallbackLocale` → `defaultLocale` → key。
-- `language.ui` 为空 = 跟随系统；不支持的系统语言回退 default。
+- `language.ui` 为空 = 跟随系统；请求的语言或系统语言不受支持时，依次尝试 `fallbackLocale`、`defaultLocale`、目录首个可用语言。随包目录的前两项分别为 `en`、`zh-Hans`，项目目录可覆盖。
 - 缺失 key 默认返回 key 并只警告一次；可在 `LocalizationSettings.missingPolicy` 改为空串/fallback。
 - 内置表缺失/损坏不会阻断启动；面板回退 `SettingsText`。
 
 ## 字体与限制（P0）
 
 - 包内没有 TMP FontAsset；宿主需给 TMP 字体配置 `zh-Hans`/`en` fallback，否则可能出现缺字形。
-- uGUI Text 在运行时优先使用 `UnityBuiltinFont.GetDefault()`（含中文字形）。
+- `LocalizedText` 在字体为空或使用内置字体时调用 `UnityBuiltinFont.GetDefault()`，优先查找系统字体。目标设备仍需核对中文字形。
 - P1：按语言自动换 TMP 字体、字幕/语音语言、复数/RTL、懒加载/热重载、XLSX 导入。

@@ -69,11 +69,11 @@ var bindings = services.Settings.Get<InputBinding[]>("input.bindings");
 services.Settings.Set("input.bindings", services.Input.ExportOverrides());
 ```
 
-打开设置面板（需要 `UPGameRoot` 已就绪并完成 `UI` 步骤）：
+通过 `IUIServiceConsumer.ConfigureUi` 获取 `IUIService ui`，或在根就绪后读取 `root.UI`。`IGameServices` 不提供 UI 属性。以下两种调用按需选用。
 
 ```csharp
-await services.UI.ShowPanelAsync<SettingsPanel>();                 // 默认从“音频”开始
-await services.UI.ShowPanelAsync<SettingsPanel>(SettingsCategory.Input); // 指定起始分区
+await ui.ShowPanelAsync<SettingsPanel>();                 // 使用第一个可用分区
+await ui.ShowPanelAsync<SettingsPanel>(SettingsCategory.Input); // 指定起始分区
 ```
 
 设置面板已随包提供，资源路径为 `UI/SettingsPanel`。使用 `UPandaGF/UI/生成设置面板预制体` 时，源码安装会在实际框架目录内重新生成，UPM 安装会定位并校验包内预制体，避免产生同名资源。脚本可通过 `SettingsPanelGenerator.ResolvedPrefabPath` 取得当前路径。布局与行由代码构建，**新增设置项不需要重新生成预制体**。
@@ -92,7 +92,7 @@ await services.UI.ShowPanelAsync<SettingsPanel>(SettingsCategory.Input); // 指�
 ## 能力与边界
 
 - **设置面板已提供**：运行时构建 UI，预制体只有根节点；打开方式
-  `services.UI.ShowPanelAsync<SettingsPanel>()`。新增设置项不改面板，只有全新控件类型才需要扩展 `UISettingItem`/行。
+  `ui.ShowPanelAsync<SettingsPanel>()`。新增设置项不改面板，只有全新控件类型才需要扩展 `UISettingItem`/行。
 - **画质预设会展开子项**：`graphics.preset` 设置后同步写入 AA/阴影/纹理/渲染缩放；单独改子项会把预设标成 `Custom`，避免面板显示与实际应用不一致。
 - **显示健壮性**：`DisplaySettingsApplier` 用 `Screen.resolutions` 选择精确/最近分辨率；不支持的分辨率会回退并写回实际值；应用异常时回退窗口化 1280×720。设置面板把宽/高/刷新率合并为一行“分辨率”，通过下拉选择平台支持的模式。
 - **帧率与 VSync**：`FrameRateSettingsApplier` 最后应用（Order 90），避免分辨率初始化覆盖；平台在 `QualitySettings.vSyncCount > 0` 时会忽略 `Application.targetFrameRate`，所以改帧率会自动关闭 VSync，并在两者冲突时输出警告。`Unlimited = -1` 是平台默认帧率，不保证真正无上限。

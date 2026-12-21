@@ -51,7 +51,7 @@ using (services.Pause.Pause("Transition"))
 scope.Own(services.Timer.Every(1f, RefreshHud, scaled: true));
 ```
 
-默认 scaled 定时器用游戏时钟，暂停会让正常计时停止。`Delay(0)` 在下一次 Tick 执行。周期计时遇到大步长时当帧只触发一次，回调异常会被记录并隔离。计时器由 `PublicMono` 帧驱动，测试可手动调用 `Tick`。当前实现在回调中直接释放整个 `TimerService` 可能使 Tick 遍历失效，应由外层安排关闭。 [计时器](TimerService.cs) · [帧驱动](../PublicMono/README.md)
+默认 scaled 定时器用游戏时钟，暂停会让正常计时停止。`Delay(0)` 在下一次 Tick 执行。周期计时遇到大步长时当帧只触发一次，回调异常会被记录并隔离。计时器由 `PublicMono` 帧驱动，测试可手动调用 `Tick`。回调中释放 `TimerService` 会结束当前遍历并取消尚未完成的异步延时。嵌套调用 `Tick` 会直接返回。 [计时器](TimerService.cs) · [帧驱动](../PublicMono/README.md)
 
 ## 配置、流程和应用生命周期
 

@@ -74,7 +74,7 @@
 - 旧 AB 接口（`GetAssetBundle` / `LoadResAsync`）的 pin 计入租约：存在 legacy pin 时 `UnLoadAB` 返回 `false`，需要先调用 `ReleaseLegacyBundles()`。
 - FTP 密码不再写入 `EditorPrefs`：使用会话内存或环境变量 `UPANDA_FTP_PASSWORD`；旧明文键读取一次后删除。
 - ExcelTool 只生成 v2 表；v1 表仍可读取。
-- `Samples` 不再自动引用，也不会进入 Player；示例脚本需要显式程序集引用。
+- `Samples` 不再自动引用。`autoReferenced` 控制预定义程序集的引用，不能用来排除 Player 代码。当前版本的示例放在 [Samples~](../Samples~/README.md)，导入后按各自的程序集与平台配置参与编译。
 
 ## 5. 升级步骤
 

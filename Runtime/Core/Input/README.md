@@ -127,7 +127,7 @@ if (loaded != null) services.Input.ApplyOverrides(loaded.bindings);
 
 - `InputRebindRules.DefaultReservedKeys` 默认 F1–F12；`TryRebind(..., allowReservedKey: true)` 可放行。
 - `ExportOverrides()` 只导出相对默认表变化的部分，新版本新增默认动作时旧覆盖层不会误覆盖。
-- `InputBindingOverlayStore` 是可选轻量持久化（临时文件 + `.bak` 回退）；设置系统也可用自己的存储/云同步。
+- `InputBindingOverlayStore` 是独立使用输入模块时可选的持久化入口。内置设置面板通过 `settings.Set("input.bindings", input.ExportOverrides())` 保存玩家覆盖层。使用设置服务时避免同时维护两份键位文件。
 
 ## 4. 上下文与暂停
 
@@ -208,20 +208,16 @@ Editor 以面板为准）。`UPGameRootConfigFile.Validate` 会对输入做快�
 | UI 焦点输入接线 | [`Tests/PlayMode/UIFocusInputBinderTests.cs`](../../../Tests/PlayMode/UIFocusInputBinderTests.cs) |
 | PlayMode 中的暂停/上下文/模态集成 | `Tests/PlayMode/P1RegressionTests.cs`、`UIPhase2LayerStackTests.cs` |
 
-0.8.2 已在 Old（Input Manager）与 Both 工程回归通过；同时新增 `_verify/P1VerifyNew`（`activeInputHandler=1`）
-验证 New-only 分支：EditMode 163/163、PlayMode 384/384（证据见工作区 `优化记录`，工程位置 `_verify/P1VerifyNew`）。
+0.8.2 的 Old、Both 和 New-only 验证属于[历史版本记录](../../../Documentation~/RELEASE-NOTES-0.8.2.md)。当前通过数要求见[回归测试说明](../../../Tests/README.md)，切换 Active Input Handling 后需重新编译并检查对应设备。
 
 ## 9. 已知限制与后续方向
 
 - 手柄按钮映射是框架约定顺序；`Joystick1..8ButtonN`、多手柄/玩家槽位不支持。
 - 无 InputAction 资产/组合键/Hold/Tap/触屏/虚拟摇杆/设备热插拔通知；
   这些需要后续 InputAction 双轨方案。
-- 手柄摇杆死区使用 Input System `axisDeadzone` 默认值（0.125/0.925），
-  与旧 InputManager `dead=0.19` 不完全一致，尚未暴露配置。
-- 改键在输入层已具备（冲突/保留键/捕获/重置/覆盖层），但**没有内置设置面板 UI**；
-  设置模块负责界面、持久化时机与“交换/覆盖”交互。
-- `UIFocusInputBinder` 是可选组件，不自动挂载；UI 导航动作仅在新工程/更新配置后存在
-  （老 `GameRootConfig.json` 需要补 `NavigateVertical/NavigateHorizontal` 两条绑定）。
+- 新后端采用 Input System 对设备轴的处理，可能与旧 Input Manager 死区不同。`SettingsInputProfile.GamepadDeadzone` 暴露玩家偏好，需由玩法消费，不会直接修改设备处理器。
+- [内置设置面板](../../UI/UIMgr/SettingsPanel.cs)由 [SettingsPresenter](../../UI/UIMgr/SettingsPresenter.cs) 捕获按键并调用 `TryRebind`，成功后把覆盖层写入 `input.bindings`。轴绑定不可改键，冲突和保留键会被拒绝。
+- 内置设置面板会自动补挂 `UIFocusInputBinder`。其他面板可按需挂载或自行派发输入。旧配置缺少 `NavigateVertical` 和 `NavigateHorizontal` 时需补齐 UI 上下文绑定。
 - 多面板同时启用 binder 会争抢焦点，应只让当前活动面板启用。
 
 ## 10. 扩展指南
@@ -232,13 +228,12 @@ Editor 以面板为准）。`UPGameRootConfigFile.Validate` 会对输入做快�
 | 新增上下文常量 | `Contracts/Input/InputContexts.cs`（暂停屏蔽仍只识别 `Gameplay`） |
 | 新增后端可读键/轴 | `InputSystemBackend.ToKey/SupportsKey/Axis`（补测试） |
 | 增加新后端（如 InputAction） | 新增 `IInputBackend` 实现 + `InputBackendFactory` 分支；保留 `InputService` 不变 |
-| 设置系统改键 | `IInputService.Bind/Unbind/GetBindings`；玩家覆盖层持久化与冲突检测建议放在 Settings 模块 |
+| 设置系统改键 | `IInputService.TryRebind` 校验后，向设置服务提交 `input.bindings` |
 | UI 焦点/返回键 | 宿主组件监听 `IInputService` → `UIFocusNavigator.Navigate/Submit/Cancel` |
 
 ## 11. 相关文档
 
-- `UPandaFramework-输入系统分析.md`（工作区根目录，0.8.1 基线 + 优化跟踪）
-- `优化记录/OptimizeLog/InputSystem-2026-11-13/README.md`（工作区根目录，改动与验证证据）
+- [系统设置和改键](../Settings/README.md)
 - [`RELEASE-NOTES-0.8.2.md`](../../../Documentation~/RELEASE-NOTES-0.8.2.md)
 - [`Runtime/Core/Services/README.md`](../Services/README.md)（暂停/时钟/计时）
 - [`Runtime/Contracts/Input/README.md`](../../Contracts/Input/README.md)（契约入口）

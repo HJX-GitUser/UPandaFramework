@@ -18,12 +18,12 @@ services.Audio.PlayUniqueSound("Audio/Confirm");
 | 独占音效 | `PlayUniqueSound(string, method)`、`StopAllSound()`、`ChangeSoundValue(value)` | 新音效加载成功后替换旧音效。默认音量范围为 0 到 1。 |
 | 叠加音效 | `AudioMgr.LoadSoundAndPlay(path, isLoop, method, callBack)` | 每次成功播放使用独立音源。回调在失败或取消时收到空值。循环音效通过回调保存句柄，业务结束时调用 `StopSound(source)`。 |
 
-需要按音源暂停、播放已有 AudioClip，或使用 `PauseBKMusic/ResumeBKMusic`、`PauseUniqueSound/StopUniqueSound` 时使用具体类：`var audio = (AudioMgr)services.Audio;`。传入 AudioClip 的重载由调用方保有该 Clip；按路径播放由管理器取得和归还资源。 [具体 API](AudioMgr.cs)
+需要按音源暂停、播放已有 AudioClip，或使用 `PauseBKMusic/ResumeBKMusic`、`PauseUniqueSound/StopUniqueSound` 时使用具体类：`if (!(services.Audio is AudioMgr audio)) return; // 外部音频服务请使用其对应的停止接口`。传入 AudioClip 的重载由调用方保有该 Clip；按路径播放由管理器取得和归还资源。 [具体 API](AudioMgr.cs)
 
 ## 循环音效与资源回收
 
 ```csharp
-var audio = (AudioMgr)services.Audio;
+if (!(services.Audio is AudioMgr audio)) return; // 外部音频服务请使用其对应的停止接口
 AudioSource loopSource = null;
 audio.LoadSoundAndPlay(
     "Audio/Engine",
@@ -41,4 +41,4 @@ if (loopSource != null)
 
 ## 关闭和验证
 
-根节点关闭时由 `GameServices` 调用 `AudioMgr.Dispose()`：解绑帧更新、清空音源、归还引用并终止等待。自建实例使用 `new AudioMgr(IAssetService, PublicMono, ILogService)` 创建，并在创建者关闭时 Dispose；不要重复释放容器持有的实例。需要重建根节点时，先等待旧根的 `ShutdownAsync()`，避免旧关闭流程在新根装配后释放同一实例。测试可用 `new AudioMgr(assetService)` 注入替身。 [根的关闭流程](../../Composition/GameServices.cs) · [音频生命周期回归](../../../Tests/PlayMode/LifecycleRegressionTests.cs)
+默认音频实例在根节点关闭时由 `GameServices` 调用 `AudioMgr.Dispose()`：解绑帧更新、清空音源、归还引用并终止等待。注入 `GameServiceRegistry.Audio` 的实例由提供方在根关闭后释放。自建实例使用 `new AudioMgr(IAssetService, PublicMono, ILogService)` 创建，并在创建者关闭时 Dispose；不要重复释放容器持有的实例。需要重建根节点时，先等待旧根的 `ShutdownAsync()`，避免旧关闭流程在新根装配后释放同一实例。测试可用 `new AudioMgr(assetService)` 注入替身。 [根的关闭流程](../../Composition/GameServices.cs) · [音频生命周期回归](../../../Tests/PlayMode/LifecycleRegressionTests.cs)

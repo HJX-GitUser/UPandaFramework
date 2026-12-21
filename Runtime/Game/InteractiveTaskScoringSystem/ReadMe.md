@@ -4,7 +4,7 @@
 
 ## 运行演示
 
-在 Unity 菜单中选择 `UPandaGF → Runtime → 交互任务评分系统 → 创建演示场景`。生成器在 `Example/Demo` 下保存配置、实体预制体和场景。Play 后先点 A 再点 B，再以任意顺序点 C、D。G 引导，K 跳过当前步骤，S 保存动作日志。在同一菜单下可打开任务流程校验器、运行逻辑自检和回放复盘查看器。 [演示生成](../../../Editor/CustomInspector/InteractiveTaskScoringSystem/InteractiveTaskDemoBuilder.cs) [演示 HUD](Example/DemoTaskHud.cs) [Editor 工具](../../../Editor/CustomInspector/InteractiveTaskScoringSystem/)
+先从 Package Manager 导入 [Tasks 示例](../../../Samples~/README.md)，或把 `Samples~/Tasks` 整个目录复制到宿主 Assets。再在 Unity 菜单中选择 `UPandaGF → Runtime → 交互任务评分系统 → 创建演示场景`。生成器在 `Assets/UPandaFrameworkDemos/InteractiveScoring` 下保存配置、实体预制体和场景。Play 后先点 A 再点 B，再以任意顺序点 C、D。G 引导，K 跳过当前步骤，S 保存动作日志。在同一菜单下可打开任务流程校验器、运行逻辑自检和回放复盘查看器。 [演示生成](../../../Samples~/Tasks/Editor/InteractiveTaskDemoBuilder.cs) [演示 HUD](Example/DemoTaskHud.cs) [Editor 工具](../../../Editor/CustomInspector/InteractiveTaskScoringSystem/)
 
 ## 搭建业务流程
 
