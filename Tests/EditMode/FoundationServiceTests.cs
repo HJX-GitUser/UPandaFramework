@@ -13,6 +13,22 @@ namespace UPandaGF.Tests.EditMode
     public class FoundationServiceTests
     {
         [Test]
+        public void Timer_DisposeInsideCallbackCancelsPendingWork()
+        {
+            var timer = new TimerService();
+            var waiting = timer.DelayAsync(10);
+            Task added = null;
+            timer.Delay(0, () =>
+            {
+                added = timer.DelayAsync(1);
+                timer.Dispose();
+            });
+            timer.Tick(1, 1);
+            Assert.IsTrue(waiting.IsCanceled);
+            Assert.IsTrue(added.IsCanceled);
+        }
+
+        [Test]
         public void Timer_Delay_FiresOnlyAfterElapsed()
         {
             var timer = new TimerService();

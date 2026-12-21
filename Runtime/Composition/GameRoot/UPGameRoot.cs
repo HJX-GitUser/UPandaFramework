@@ -410,6 +410,7 @@ namespace UPandaGF
         private void OnApplicationLowMemory()
         {
             if (!IsInited || services == null) return;
+            if (_UIManager != null) _UIManager.ClearPanelPool();
             services.AppLifecycleService.NotifyLowMemory();
         }
         private void OnApplicationQuit()

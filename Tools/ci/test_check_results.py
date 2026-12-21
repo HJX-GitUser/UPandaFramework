@@ -15,6 +15,74 @@ def report(passed, failed=0, skipped=0, inconclusive=0, result="Passed"):
 
 
 class CheckResultsTests(unittest.TestCase):
+    def test_player_requires_complete_output(self):
+        # 用返回成功却没写完包的编辑器替身，检查各平台可分发文件。
+        here = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as temp:
+            host = Path(temp)
+            for suffix in ("sh", "ps1"):
+                shutil.copy(here / ("build-player." + suffix), host)
+            (host / "invoke-unity.ps1").write_text("Write-Output 0\n")
+            stub = host / "unity-stub.sh"
+            stub.write_bytes(b"#!/bin/bash\nexit 0\n")
+            stub.chmod(0o755)
+            web = ["index.html", "Build/app.loader.js", "Build/app.framework.js.br",
+                   "Build/app.data.br", "Build/app.wasm.br"]
+            win = ["UPandaGF.exe", "UnityPlayer.dll", "UPandaGF_Data/globalgamemanagers"]
+            cases = [
+                ("WebGL", [], False), ("WebGL", web[:-1], False), ("WebGL", web, True),
+                ("StandaloneWindows64", win[:1], False), ("StandaloneWindows64", win, True),
+                ("Android", ["UPandaGF.apk"], False), ("Android", ["UPandaGF.apk"], True),
+            ]
+            for i, (target, files, valid) in enumerate(cases):
+                output = Path("Build " + str(i))
+                (host / output).mkdir()
+                for name in files:
+                    path = host / output / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"" if target == "Android" and not valid else b"content")
+                for cmd in (
+                    ["bash", "build-player.sh", target, ".", str(output)],
+                    [shutil.which("pwsh") or "powershell", "-NoProfile", "-File", "build-player.ps1",
+                     "-UnityPath", "./unity-stub.sh", "-ProjectPath", ".", "-Target", target, "-OutputPath", str(output)],
+                ):
+                    with self.subTest(case=i, shell=cmd[0]):
+                        run = subprocess.run(cmd, cwd=host, env=dict(os.environ, UNITY_PATH="./unity-stub.sh",
+                                             PACKAGE_PATH=""), capture_output=True, timeout=30)
+                        self.assertEqual(run.returncode == 0, valid, run.stdout + run.stderr)
+
+    def test_runner_requires_successful_exit_and_preserves_lock(self):
+        # 使用临时替身模拟 Unity 写完有效报告后异常退出，不启动真实编辑器。
+        here = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            host = Path(folder)
+            lock = host / "Temp/UnityLockfile"
+            lock.parent.mkdir()
+            for script in ("run-tests.ps1", "check-test-results.ps1", "run-tests.sh", "check-test-results.sh"):
+                shutil.copy(here / script, host)
+            (host / "invoke-unity.ps1").write_text(
+                "param($UnityPath,$ProjectPath,$LogFile,$Arguments,$TimeoutSeconds)\n"
+                "Copy-Item -LiteralPath 'sample.xml' -Destination $Arguments[-1]\n"
+                "Write-Output ([int]$env:SIMULATED_EXIT)\n")
+            stub = host / "unity-stub.sh"
+            stub.write_bytes(b'#!/bin/bash\ncp sample.xml result.xml\nexit "$SIMULATED_EXIT"\n')
+            stub.chmod(0o755)
+            commands = [
+                [shutil.which("pwsh") or "powershell", "-NoProfile", "-File", "run-tests.ps1",
+                 "-UnityPath", "./unity-stub.sh", "-ProjectPath", ".", "-ResultsPath", "result.xml"],
+                ["bash", "run-tests.sh", "EditMode", ".", "result.xml", "test.log"],
+            ]
+            for code in (0, 7, 124):
+                for cmd in commands:
+                    with self.subTest(code=code, runner=cmd[0]):
+                        lock.touch()
+                        (host / "sample.xml").write_text(report(1))
+                        env = dict(os.environ, PYTHON=sys.executable, SIMULATED_EXIT=str(code),
+                                   UNITY_PATH="./unity-stub.sh", PACKAGE_PATH="", MIN_TOTAL="1")
+                        run = subprocess.run(cmd, cwd=host, env=env, capture_output=True, timeout=30)
+                        self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                        self.assertTrue(lock.exists())
+
     def test_exit_status(self):
         cases = [
             ("passed", [report(383)], True),

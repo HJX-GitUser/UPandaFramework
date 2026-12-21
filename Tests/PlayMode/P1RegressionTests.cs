@@ -69,6 +69,16 @@ public class P1ScopeAndInputTests
         Assert.Throws<OperationCanceledException>(() => scope.Own(new DisposableAction(() => releases++)));
         Assert.AreEqual(1, releases); scope.Dispose();
     }
+    [Test] public void EarlyUnsubscribeRemovesRegistrationFromLongLivedScope()
+    {
+        var scope = new LifetimeScope("long-lived");
+        var bus = new EventBus();
+        var listener = new Listener();
+        for (int i = 0; i < 128; i++) scope.Subscribe(bus, listener).Dispose();
+        Assert.AreEqual(0, scope.DiagnosticOwnedCount);
+        scope.Dispose();
+    }
+
     [Test] public void NestedPauseRestoresPriorScaleAndPreservesMenuInput()
     {
         float scale = Time.timeScale; bool audio = AudioListener.pause;
@@ -580,6 +590,8 @@ public class P1UIOwnershipTests
         assets.Requests.Dequeue().SetResult(prefab);
         yield return P1TestWait.For(task); var panel = task.Result; Assert.IsNotNull(panel);
         ui.Shutdown(); yield return null;
+        Assert.AreEqual(0, scope.DiagnosticOwnedCount);
+        scope.Dispose();
         Assert.AreEqual(1, panel.Closed);
         Assert.AreEqual(1, assets.Released);
         Assert.IsNull(ui.GetPanel<P1TestPanel>());
@@ -751,6 +763,11 @@ public class P1RootCompositionTests
             menu.Open(); Assert.IsTrue(root.Services.Pause.IsPaused); menu.Close(); Assert.IsFalse(root.Services.Pause.IsPaused);
             menu.Open(); Object.DestroyImmediate(menuObject); Assert.IsFalse(root.Services.Pause.IsPaused);
             var sceneScope = root.Services.Scenes.GetScope(consumerObject.scene); var heldPause = sceneScope.Own(root.Services.Pause.Pause());
+            var diagnostics = FrameworkDiagnostics.CaptureRunning();
+            Assert.GreaterOrEqual(diagnostics.SceneOwnedCount, 1);
+            var delayed = root.Services.Timer.Delay(60, () => { });
+            Assert.AreEqual(diagnostics.TimerEntries + 1, FrameworkDiagnostics.CaptureRunning().TimerEntries);
+            delayed.Dispose();
             var stop = root.ShutdownAsync(); yield return P1TestWait.For(stop); Assert.IsFalse(stop.IsFaulted, stop.Exception?.ToString());
 #if UNITY_EDITOR
             Assert.IsEmpty(LowMemoryHandlers(root));

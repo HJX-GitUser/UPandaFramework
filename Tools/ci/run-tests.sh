@@ -16,11 +16,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -x "$UNITY_PATH" ] || { echo "Unity 不可执行：$UNITY_PATH" >&2; exit 2; }
 
 if [ -n "${PACKAGE_PATH:-}" ]; then
-    "$SCRIPT_DIR/sync-package.sh" "$PROJECT_PATH" "$PACKAGE_PATH"
+    bash "$SCRIPT_DIR/sync-package.sh" "$PROJECT_PATH" "$PACKAGE_PATH"
 fi
 
 mkdir -p "$(dirname "$RESULTS_PATH")" "$(dirname "$LOG_PATH")"
-rm -f "$RESULTS_PATH" "$LOG_PATH" "${PROJECT_PATH%/}/Temp/UnityLockfile"
+rm -f "$RESULTS_PATH" "$LOG_PATH"
 
 set +e
 "$UNITY_PATH" -batchmode -nographics -projectPath "$PROJECT_PATH" \
@@ -34,8 +34,9 @@ if [ -f "$LOG_PATH" ] && grep -q 'error CS' "$LOG_PATH"; then
     grep 'error CS' "$LOG_PATH" | head -n 20 || true
 fi
 
-# Unity 的退出码不足以判断测试失败（尤其在收尾异常时），以 XML 为准。
+# 进程异常或报告不合格都必须拦截。
 bash "$SCRIPT_DIR/check-test-results.sh" "$RESULTS_PATH" --min "${MIN_TOTAL:-0}" || {
     echo "Unity 退出码：$UNITY_EXIT" >&2
     exit 1
 }
+exit "$UNITY_EXIT"

@@ -6,7 +6,8 @@
     [string]$LogPath = '',
     [string]$PackagePath = '',
     [int]$TimeoutSeconds = 3600,
-    [switch]$SkipWarmup
+    [switch]$SkipWarmup,
+    [switch]$CheckOnly
 )
 
 # CI 构建入口：调用 FrameworkBuildPipeline.BuildFromCommandLine（内部用 EditorApplication.Exit 返回 0/1/2）。
@@ -14,6 +15,35 @@
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path $ProjectPath).Path
+function Assert-PlayerFile([string]$File) {
+    if (!(Test-Path -LiteralPath $File -PathType Leaf) -or !(Get-Item -LiteralPath $File).Length) {
+        throw "产物缺失或为空：$File"
+    }
+}
+function Test-PlayerOutput {
+    $dir = if ([IO.Path]::IsPathRooted($OutputPath)) { $OutputPath } else { Join-Path $project $OutputPath }
+    switch ($Target) {
+        'StandaloneWindows64' {
+            Assert-PlayerFile "$dir/UPandaGF.exe"
+            Assert-PlayerFile "$dir/UnityPlayer.dll"
+            if (!(Get-Item -LiteralPath "$dir/UPandaGF_Data/data.unity3d" -ErrorAction SilentlyContinue).Length) {
+                Assert-PlayerFile "$dir/UPandaGF_Data/globalgamemanagers"
+            }
+        }
+        'Android' { Assert-PlayerFile "$dir/UPandaGF.apk" }
+        'WebGL' {
+            Assert-PlayerFile "$dir/index.html"
+            $files = Get-ChildItem -LiteralPath "$dir/Build" -File | Where-Object { $_.Length -gt 0 }
+            foreach ($suffix in 'loader.js','framework.js','data','wasm') {
+                $pattern = '\.' + [regex]::Escape($suffix) + '(\.(br|gz|unityweb))?$'
+                if (!($files | Where-Object { $_.Name -cmatch $pattern })) { throw "WebGL 产物缺失或为空：$dir/Build/*.$suffix" }
+            }
+        }
+    }
+    Write-Host "产物检查通过：$dir"
+}
+if ($CheckOnly) { Test-PlayerOutput; exit 0 }
+
 if ([string]::IsNullOrEmpty($LogPath)) { $LogPath = Join-Path (Get-Location) "build-$Target.log" }
 $logFull = [System.IO.Path]::GetFullPath($LogPath)
 New-Item -ItemType Directory -Path (Split-Path $logFull -Parent) -Force | Out-Null
@@ -26,15 +56,16 @@ if ($PackagePath) {
     & (Join-Path $PSScriptRoot 'sync-package.ps1') -ProjectPath $project -PackagePath $PackagePath
     if (-not $SkipWarmup) {
         Write-Host '预热编译（同步后的第一次导入）...'
-        $null = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project `
+        $warmExit = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project `
             -LogFile "$logFull.warmup.log" -Arguments @('-quit') -TimeoutSeconds 900
+        if ($warmExit -ne 0) { exit $warmExit }
     }
 }
 
 $env:UPANDA_BUILD_TARGET = $Target
 $env:UPANDA_BUILD_OUTPUT = $OutputPath
 $exitCode = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $logFull `
-    -Arguments @('-executeMethod', 'UPandaGF.GFEditor.FrameworkBuildPipeline.BuildFromCommandLine') -TimeoutSeconds $TimeoutSeconds
+    -Arguments @('-buildTarget', $Target, '-executeMethod', 'UPandaGF.GFEditor.FrameworkBuildPipeline.BuildFromCommandLine') -TimeoutSeconds $TimeoutSeconds
 
 if ($exitCode -ne 0) {
     if (Test-Path $logFull) {
@@ -44,17 +75,5 @@ if ($exitCode -ne 0) {
     exit $exitCode
 }
 
-# 产物存在性校验：避免 Unity 返回 0 但实际没有产物。
-$outputFull = if ([System.IO.Path]::IsPathRooted($OutputPath)) { $OutputPath } else { Join-Path $project $OutputPath }
-$produced = switch ($Target) {
-    'StandaloneWindows64' { Join-Path $outputFull 'UPandaGF.exe' }
-    'Android' { Join-Path $outputFull 'UPandaGF.apk' }
-    'WebGL' { $outputFull }
-    default { $outputFull }
-}
-if (-not (Test-Path $produced)) {
-    Write-Error "构建返回成功但产物不存在：$produced"
-    exit 1
-}
-Write-Host "构建成功：$produced（日志：$logFull）"
+Test-PlayerOutput
 exit 0

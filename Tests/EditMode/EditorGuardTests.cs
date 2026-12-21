@@ -14,6 +14,26 @@ namespace UPandaGF.Tests.EditMode
     public class EditorGuardTests
     {
         [Test]
+        public void PlayerLinkerCanResolveDictionaryPreservationRules()
+        {
+            const string guid = "4654556eff73033459cec09ef0ee5d83";
+            string asset = AssetDatabase.GUIDToAssetPath(guid);
+            StringAssert.EndsWith("/Runtime/Assets/Serialization/link.xml", asset);
+            var assembly = typeof(FrameworkBuildPipeline).Assembly;
+            var processorType = assembly.GetType("UPandaGF.GFEditor.SerializationLinkerProcessor");
+            Assert.IsNotNull(processorType, "UPM 安装需要为 UnityLinker 显式提供包内 link.xml");
+            var processor = (UnityEditor.Build.IUnityLinkerProcessor)Activator.CreateInstance(processorType);
+            string extra = processor.GenerateAdditionalLinkXmlFile(null, default);
+            if (asset.StartsWith("Packages/", StringComparison.Ordinal))
+                Assert.IsTrue(Path.IsPathRooted(extra), "UPM 虚拟路径应解析为磁盘路径");
+            else
+                Assert.IsNull(extra, "Assets 目录由 Unity 自行收集，不重复注入");
+            var rules = File.ReadAllText(extra ?? asset);
+            StringAssert.Contains("property name=\"Comparer\"", rules);
+            StringAssert.Contains("property name=\"Default\"", rules);
+        }
+
+        [Test]
         public void PathsOverlapDetectsNestedAndDisjointDirectories()
         {
             string root = Path.Combine(Path.GetTempPath(), "upanda-guard");

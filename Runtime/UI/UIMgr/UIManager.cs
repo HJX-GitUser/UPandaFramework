@@ -68,7 +68,6 @@ namespace UPandaGF
 
         private readonly Dictionary<string, PanelRecord> panelRecords = new Dictionary<string, PanelRecord>();
         private readonly Dictionary<string, PendingPanel> pendingPanels = new Dictionary<string, PendingPanel>();
-        private readonly Dictionary<string, ILifetimeScope> panelScopes = new Dictionary<string, ILifetimeScope>();
         private readonly UIPanelRegistry registry = new UIPanelRegistry();
         private readonly Transform[] layerParents = new Transform[5];
         private readonly UIPanelLayers layers = new UIPanelLayers();
@@ -88,8 +87,15 @@ namespace UPandaGF
         public int MaxPooledPerPath
         {
             get { return maxPooledPerPath; }
-            set { maxPooledPerPath = Mathf.Max(0, value); }
+            set
+            {
+                maxPooledPerPath = Mathf.Max(0, value);
+                instancesDestroyed += panelPool.Trim(maxPooledPerPath, log);
+            }
         }
+
+        /// <summary>释放全部空闲面板和对应资源租约。已打开面板、加载请求和路径注册保持不变。</summary>
+        public void ClearPanelPool() => instancesDestroyed += panelPool.Clear(log);
 
         public Camera uiCamera;
         public Canvas uiCanvas;
@@ -910,9 +916,6 @@ namespace UPandaGF
                 generation = ++generationSeed,
                 startedAt = Time.realtimeSinceStartup
             };
-            pending.requestCts = scope != null
-                ? CancellationTokenSource.CreateLinkedTokenSource(scope.Token)
-                : new CancellationTokenSource();
             pendingPanels[path] = pending;
             if (scope != null)
                 pending.cancellation = scope.Token.Register(() => CancelPending(path, pending));
@@ -943,6 +946,9 @@ namespace UPandaGF
                 bool fromPool = info.pool && panelPool.TryTake(path, out instance);
                 if (!fromPool)
                 {
+                    // 作用域取消已通过 CancelPending 转发。只有真实资源请求需要取消源。
+                    if (!IsPendingActive(path, pending)) return;
+                    pending.requestCts = new CancellationTokenSource();
                     prefabLease = await UIPanelLoader.AcquireAsync(assetService, info, pending.requestCts.Token);
                     if (!IsPendingActive(path, pending) || pending.requestCts.IsCancellationRequested) return;
 
@@ -956,12 +962,11 @@ namespace UPandaGF
                 BasePanel panel = UIPanelLoader.Prepare(instance, pending.panelType, parent, fromPool,
                     info.placement, this, gameServices, log);
 
-                if (!IsPendingActive(path, pending) || pending.requestCts.IsCancellationRequested) return;
+                if (!IsPendingActive(path, pending)) return;
 
                 if (prefabLease != null)
                 {
-                    instance.AddComponent<PanelResourceLease>().Initialize(
-                        prefabLease, () => OnPanelDestroyed(path, panel));
+                    AttachResourceLease(instance, prefabLease, path, panel);
                     prefabLease = null;
                 }
 
@@ -989,7 +994,6 @@ namespace UPandaGF
                 };
                 panelRecords[path] = record;
                 panelDic[path] = panel;
-                panelScopes[path] = pending.scope;
                 pendingPanels.Remove(path);
 
                 // 从这里开始面板对象由记录和销毁回调接管，finally 不再重复 Destroy。
@@ -1013,7 +1017,7 @@ namespace UPandaGF
                 {
                     try
                     {
-                        pending.scope.Own(new DisposableAction(() => CloseIfCurrent(path, panel, record)));
+                        record.scopeCleanup = pending.scope.OwnCleanup(() => CloseIfCurrent(path, panel, record));
                     }
                     catch
                     {
@@ -1065,7 +1069,7 @@ namespace UPandaGF
             finally
             {
                 pending.cancellation.Dispose();
-                pending.requestCts.Dispose();
+                pending.requestCts?.Dispose();
                 prefabLease?.Dispose();
                 if (instance != null)
                 {
@@ -1075,6 +1079,12 @@ namespace UPandaGF
                 if (IsPendingActive(path, pending)) pendingPanels.Remove(path);
                 pending.completion.TrySetResult(null);
             }
+        }
+
+        // 实例租约可能跨越多次开关。单独创建销毁回调，避免与首次打开的作用域、参数共用闭包。
+        private void AttachResourceLease(GameObject instance, AssetLease<GameObject> lease, string path, BasePanel panel)
+        {
+            instance.AddComponent<PanelResourceLease>().Initialize(lease, () => OnPanelDestroyed(path, panel));
         }
 
         private BasePanel ValidateResult(string path, BasePanel panel, Type panelType, ILifetimeScope scope)
@@ -1247,7 +1257,7 @@ namespace UPandaGF
             record.state = PanelState.Closing;
             panelRecords.Remove(record.path);
             panelDic.Remove(record.path);
-            panelScopes.Remove(record.path);
+            record.DetachScope();
             layers.Remove(record);
             UIPanelModality.Release(record, log);
 
@@ -1286,7 +1296,7 @@ namespace UPandaGF
             if (record == null) return;
             panelRecords.Remove(record.path);
             panelDic.Remove(record.path);
-            panelScopes.Remove(record.path);
+            record.DetachScope();
             layers.Remove(record);
             UIPanelModality.Release(record, log);
             record.state = PanelState.Closed;
@@ -1303,7 +1313,7 @@ namespace UPandaGF
             record.state = PanelState.Closing;
             panelRecords.Remove(path);
             panelDic.Remove(path);
-            panelScopes.Remove(path);
+            record.DetachScope();
             layers.Remove(record);
             UIPanelModality.Release(record, log);
             try { panel.OnClose(); }
@@ -1406,7 +1416,6 @@ namespace UPandaGF
             List<PanelRecord> records = new List<PanelRecord>(panelRecords.Values);
             panelRecords.Clear();
             panelDic.Clear();
-            panelScopes.Clear();
             layers.Clear();
             registry.Clear();
 
@@ -1415,6 +1424,7 @@ namespace UPandaGF
                 PanelRecord record = records[i];
                 if (record == null) continue;
                 record.state = PanelState.Closing;
+                record.DetachScope();
                 UIPanelModality.Release(record, log);
                 BasePanel panel = record.panel;
                 if (panel == null)

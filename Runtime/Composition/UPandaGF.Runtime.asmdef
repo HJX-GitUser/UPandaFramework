@@ -9,8 +9,7 @@
     "UPandaGF.Audio",
     "UPandaGF.Save",
     "UPandaGF.Localization",
-    "UPandaGF.Diagnostics",
-    "Unity.TextMeshPro"
+    "UPandaGF.Diagnostics"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

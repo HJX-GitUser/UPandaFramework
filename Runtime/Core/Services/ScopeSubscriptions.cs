@@ -20,6 +20,14 @@ namespace UPandaGF
     /// <summary>作用域内事件订阅的静态入口（真正的实现挂在 LifetimeScope.Own 上）。</summary>
     public static class ScopeSubscriptions
     {
+        /// <summary>作用域释放或提前 Dispose 时执行一次清理。内置作用域还会移除提前完成的登记。</summary>
+        public static IDisposable OwnCleanup(this ILifetimeScope scope, Action cleanup)
+        {
+            if (scope == null) throw new ArgumentNullException(nameof(scope));
+            if (cleanup == null) throw new ArgumentNullException(nameof(cleanup));
+            return scope.Own(new DisposableAction(cleanup, scope as LifetimeScope));
+        }
+
         /// <summary>透传代理：让每次订阅在总线上都是一个独立对象，从而能独立退订。</summary>
         private sealed class Listener<T> : IEventListener<T> where T : struct
         {
@@ -36,7 +44,7 @@ namespace UPandaGF
             if (bus == null || listener == null) throw new ArgumentNullException();
             var proxy = new Listener<T>(listener); bus.Subscribe(proxy);
             // 退订句柄本身也是持有物：作用域 Dispose 时自动退订
-            return scope.Own(new DisposableAction(() => bus.Unsubscribe(proxy)));
+            return scope.OwnCleanup(() => bus.Unsubscribe(proxy));
         }
         /// <summary>
         /// 旧版 EventCenter（UnityEvent 风格）的同样处理。
@@ -49,7 +57,7 @@ namespace UPandaGF
             if (bus == null || callback == null) throw new ArgumentNullException();
             UnityAction<T> proxy = value => callback(value);
             bus.AddEventListener(proxy);
-            return scope.Own(new DisposableAction(() => bus.RemoveEventListener(proxy)));
+            return scope.OwnCleanup(() => bus.RemoveEventListener(proxy));
         }
     }
 }

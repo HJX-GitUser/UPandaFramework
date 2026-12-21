@@ -1,25 +1,39 @@
 # UPandaFramework CI
 
-本目录提供与平台无关的 Unity 批处理脚本，GitHub Actions 工作流在仓库根目录 `.github/workflows/ci.yml`。目标是让“编译 / EditMode / PlayMode / Windows / Android / WebGL”在 CI 与本地用同一条命令，且**结果判定不依赖 Unity 的退出码**（Unity 在某些测试失败/收尾挂起场景仍返回 0）。
+本目录提供与平台无关的 Unity 批处理脚本，GitHub Actions 工作流在仓库根目录 `.github/workflows/ci.yml`。目标是让“编译 / EditMode / PlayMode / Windows / Android / WebGL”在 CI 与本地用同一条命令，并同时检查 Unity 退出码与完整 NUnit 报告。
 
 ## 前置条件
 
 | 项 | 说明 |
 | --- | --- |
 | Unity | 设置 `UNITY_PATH` 指向 `Unity.exe`（Windows）或 `Unity`（Linux/macOS）。CI 用 GameCI 镜像，无需手动安装。 |
-| 宿主工程 | 测试与构建必须在一个真实 Unity 工程里跑：本仓库是 UPM 包，不包含 `ProjectSettings`、测试场景和测试资源。脚本会把包同步到 `<工程>/Assets/upanda-framework`。 |
+| 宿主工程 | 测试与构建必须在一个真实 Unity 工程里跑：本仓库是 UPM 包，不包含 `ProjectSettings`、测试场景和测试资源。宿主与框架分别检出到同级目录，使用未安装框架的独立验证工程。 |
 | License | CI 需要 `UNITY_LICENSE` secret（或 `UNITY_EMAIL` / `UNITY_PASSWORD` / `UNITY_SERIAL`）。本地已登录的编辑器不需要。 |
 | AB 产物 | 构建 Player 前，宿主工程的 `StreamingAssets/<LoadAssetPath>` 必须有 AB 与 `.manifest`；`method=Editor` 的工程不要求。 |
 
 PlayMode 回归依赖宿主工程里的测试场景/资源（`LifecycleFixtures`、`CoordinationFixtures` 等会读取 `Assets/Scenes` 与预构建 AB），因此不能在一个空工程里直接跑全量 PlayMode。
+
+## 验证两种安装方式
+
+将仓库和宿主分别检出到 `framework` 与 `host-project`。两种模式各使用一份干净的宿主，避免同一 GUID 被重复导入。以下命令从这两个目录的共同上级执行。
+
+```bash
+# 源码模式。镜像目录内的旧文件可能被移除，请使用专门的验证副本。
+bash framework/Tools/ci/sync-package.sh host-project framework
+
+# UPM 模式。在另一份宿主中运行，使用当前工作树，无需先发布。
+python3 framework/Tools/ci/configure_upm.py host-project framework
+```
+
+UPM 模式把相对 `Packages/manifest.json` 的 `file:../../framework` 加入 dependencies，并将 `com.upanda.framework` 加入 testables。保留其他包配置。两种模式都拒绝目录嵌套。UPM 模式不再向 run-tests 传入 `-PackagePath`，Bash 调用前取消 `PACKAGE_PATH` 环境变量。Git URL 安装还应另查 `Packages/packages-lock.json` 的来源与提交哈希。
 
 ## 脚本
 
 | 脚本 | 用途 |
 | --- | --- |
 | `sync-package.ps1` / `.sh` | 把本包镜像到宿主工程 `Assets/upanda-framework`（排除 `.git`/`Library`/`Temp`/`Logs`/`obj`）。 |
-| `invoke-unity.ps1` | 内部使用的 Unity 批处理调用器：清锁、轮询退出标记、按进程树清理、输出退出码。 |
-| `run-tests.ps1` / `.sh` | 运行 EditMode 或 PlayMode，轮询结果 XML（避免 Unity 收尾挂死），然后调用结果校验；`-MinTotal`/`MIN_TOTAL` 可设实际通过数下限。 |
+| `invoke-unity.ps1` | 只管理本次启动的进程。完整报告写入后最多等待 60 秒退出，总超时仍生效。保留 Unity 项目锁。 |
+| `run-tests.ps1` / `.sh` | 运行 EditMode 或 PlayMode 并检查进程退出码、结果 XML。`-MinTotal`/`MIN_TOTAL` 可设实际通过数下限。 |
 | `check-test-results.ps1` / `.sh` | 按 NUnit XML 判定每份报告，汇总通过数后检查基线。 |
 | `validate-ui-panels.ps1` / `.sh` | 调 `UPandaGF.GFEditor.UIPanelValidator.ValidateForCI` 校验 UI 面板配置；失败返回非 0。 |
 | `build-player.ps1` / `.sh` | 调 `FrameworkBuildPipeline.BuildFromCommandLine`，按目标校验产物是否存在。 |
@@ -30,7 +44,7 @@ PowerShell 脚本执行策略受限时，用 `powershell -ExecutionPolicy Bypass
 
 ## NUnit 结果判定
 
-每份报告的 `result` 必须是 `Passed`，`passed` 至少为 1，`failed` 与 `inconclusive` 都须为 0。计数必须完整且总数相符。目录中任何一份空报告、全跳过报告或无效 XML 都会导致失败。允许部分跳过，`-MinTotal` 和 `--min` 比较所有报告的通过数之和。例如，基线为 383 时，382 通过加 1 跳过会失败，383 通过加 1 跳过可通过。
+每份报告的 `result` 必须是 `Passed`，`passed` 至少为 1，`failed` 与 `inconclusive` 都须为 0。计数必须完整且总数相符。目录中任何一份空报告、全跳过报告或无效 XML 都会导致失败。允许部分跳过，`-MinTotal` 和 `--min` 比较所有报告的通过数之和。例如，基线为 414 时，413 通过加 1 跳过会失败，414 通过加 1 跳过可通过。即便报告通过，异常退出或超时也会导致脚本失败。
 
 Bash 版需要 Python 3.7+，默认使用 `python3`，可用环境变量 `PYTHON` 指定解释器。PowerShell 版使用 .NET XML 解析器。安装 Bash、PowerShell 和 Python 后，在仓库根目录执行 `python3 Tools/ci/test_check_results.py` 可对两套检查器运行相同样本。
 
@@ -62,10 +76,32 @@ Linux/macOS：
 ```bash
 export UNITY_PATH=/opt/unity/Editor/Unity
 export PACKAGE_PATH="$PWD"
-Tools/ci/run-tests.sh EditMode /path/to/MyGame test-results/EditMode.xml test-results/EditMode.log
-Tools/ci/run-tests.sh PlayMode /path/to/MyGame test-results/PlayMode.xml test-results/PlayMode.log
-Tools/ci/build-player.sh Android /path/to/MyGame Build build-android.log
+bash Tools/ci/run-tests.sh EditMode /path/to/MyGame test-results/EditMode.xml test-results/EditMode.log
+bash Tools/ci/run-tests.sh PlayMode /path/to/MyGame test-results/PlayMode.xml test-results/PlayMode.log
+bash Tools/ci/build-player.sh Android /path/to/MyGame Build build-android.log
 ```
+
+## 检查构建产物
+
+同步脚本只在包根目录排除 `Library`、`Temp`、`Logs`、`obj`。内层同名目录可能包含实际 Unity 资产，包括体积云组件和材质，不能统一过滤。
+
+本地构建会在 Unity 正常退出后检查输出。Actions 在归档前执行同样的 Bash 检查。也可以跳过 Unity，单独检查已生成的输出目录。
+
+```powershell
+pwsh -File Tools/ci/build-player.ps1 -CheckOnly -ProjectPath D:/work/MyGame -Target StandaloneWindows64 -OutputPath Build/Windows
+```
+
+```bash
+bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
+```
+
+| 平台 | 非空文件 |
+| --- | --- |
+| Windows x64 | `UPandaGF.exe`、`UnityPlayer.dll` 及 `UPandaGF_Data` 中的 `globalgamemanagers` 或 `data.unity3d` |
+| Android | `UPandaGF.apk` |
+| WebGL | `index.html` 和 Build 下的 loader、framework、data、wasm，支持 br、gz、unityweb 后缀 |
+
+此检查面向框架默认命名的标准包。请使用独立输出目录，避免旧文件干扰。文件检查无法判断资源内容、签名、设备兼容性或运行时启动结果。
 
 ## 退出码
 
@@ -85,9 +121,9 @@ Tools/ci/build-player.sh Android /path/to/MyGame Build build-android.log
 
 工作流行为：
 
-1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用）；
-2. 矩阵跑 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 的 EditMode + PlayMode，并断言通过数不低于基线（EditMode 68、PlayMode 383）；EditMode 中的 `PackagePanelsPassValidation` 同时充当 UI 面板配置门禁；
-3. 对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
+1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用。另检查非示例运行时程序集对玩法、示例和相机适配器的反向依赖，Cinemachine 由适配器引用）；
+2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业同时把 Samples~ 复制到一次性宿主的 Assets 中检查编译。只统计指定的框架程序集，EditMode 至少 154 项通过，PlayMode 至少 414 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时充当 UI 面板配置门禁；
+3. 使用源码模式对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
 4. 测试 XML 与构建日志作为 artifact 上传；
 5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。
 

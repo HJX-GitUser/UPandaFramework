@@ -92,21 +92,25 @@ namespace UPandaGF
         private static void InjectPanel(GameObject root, UIManager owner, IGameServices gameServices, ILogService log)
         {
             if (root == null) return;
-            MonoBehaviour[] behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
-            for (int i = 0; i < behaviours.Length; i++)
+            // 子组件注入时可以同步打开另一个面板，每次调用独占一份临时列表。
+            using (UnityEngine.Pool.ListPool<MonoBehaviour>.Get(out var behaviours))
             {
-                MonoBehaviour behaviour = behaviours[i];
-                if (behaviour == null) continue;
-                try
+                root.GetComponentsInChildren(true, behaviours);
+                for (int i = 0; i < behaviours.Count; i++)
                 {
-                    if (gameServices != null && behaviour is IGameServicesConsumer servicesConsumer)
-                        servicesConsumer.Configure(gameServices);
-                    if (behaviour is IUIServiceConsumer uiConsumer)
-                        uiConsumer.ConfigureUi(owner);
-                }
-                catch (Exception e)
-                {
-                    log.LogException(e);
+                    MonoBehaviour behaviour = behaviours[i];
+                    if (behaviour == null) continue;
+                    try
+                    {
+                        if (gameServices != null && behaviour is IGameServicesConsumer servicesConsumer)
+                            servicesConsumer.Configure(gameServices);
+                        if (behaviour is IUIServiceConsumer uiConsumer)
+                            uiConsumer.ConfigureUi(owner);
+                    }
+                    catch (Exception e)
+                    {
+                        log.LogException(e);
+                    }
                 }
             }
         }

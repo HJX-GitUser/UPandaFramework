@@ -4,8 +4,7 @@
     "references": [
         "UPandaGF.Contracts",
         "UPandaGF.Core",
-        "UPandaGF.Assets",
-        "UPandaGF.Diagnostics"
+        "UPandaGF.Assets"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

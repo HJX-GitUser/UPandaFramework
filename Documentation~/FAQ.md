@@ -93,7 +93,7 @@ Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模�
 
 ### Q1.6 框架依赖哪些 Unity 包？
 
-`package.json` 声明 TextMeshPro、Input System、Cinemachine 等依赖。UPM 安装会自动解析这些包；若项目是源码拷贝而不是 UPM，需自行确认/安装对应包。Cinemachine 当前固定 `2.10.3`，兼容 Unity 2021.3。
+`package.json` 声明 TextMeshPro、Input System、Cinemachine 等依赖。UPM 安装会自动解析这些包；若项目是源码拷贝而不是 UPM，需自行确认/安装对应包。UPM 声明 Cinemachine `2.10.3`，兼容 Unity 2021.3。源码模式可省略该包，只有 2.x 会启用适配器。
 
 ---
 
@@ -279,7 +279,7 @@ public sealed class InventoryPanel : BasePanel
 3. Canvas 是否有对应层节点；自定义 Canvas 缺层会在 `ResetCanvas`/打开时补建，但已有面板时切换 Canvas 会被拒绝。
 4. 根是否 Ready，`IUIService` 是否注入到调用方。
 5. 是否在主线程；是否被同一路径的加载中请求/类型冲突拒绝。
-6. 查日志中的 `UIManager` 错误和 `FrameworkDiagnostics.Capture().UI`。
+6. 查日志中的 `UIManager` 错误和 `FrameworkDiagnostics.CaptureRunning().UI`。
 
 ### Q5.3 `OpenAsync<T>`、`ShowPanelAsync<T>`、`ShowPanel<T>` 怎么选？
 
@@ -404,7 +404,7 @@ TMP 使用 `TMPUIBinder`。绑定只订阅变化，不轮询；Toggle/Slider/Dro
 ```csharp
 UIDiagnosticsSnapshot ui = uiManager.CaptureDiagnostics();
 // 或
-FrameworkDiagnosticsSnapshot all = FrameworkDiagnostics.Capture(UPGameRoot.Instance);
+FrameworkDiagnosticsSnapshot all = FrameworkDiagnostics.CaptureRunning();
 UIDiagnosticsSnapshot ui2 = all.UI;
 ```
 

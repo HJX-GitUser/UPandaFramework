@@ -2,6 +2,15 @@
 
 `UPandaGF.Editor` 只在 Unity Editor 中编译。工具管理宿主项目的配置、资源和场景，也包含模块自检与示例生成入口。 [程序集](UPandaGF.Editor.asmdef)
 
+## 运行总览与脚本模板
+
+打开 `UPandaGF → 框架 → 运行总览`。编辑模式可校验启动配置、检查面板、查看事件订阅和日志诊断，也可打开面板脚本生成器。播放时约每 0.5 秒采集一次快照，勾选“冻结快照”后可用“立即刷新”逐次对比。
+
+- 主工程显示启动耗时、模块详情、Resources 引用、AssetBundle 租约、场景作用域与登记数、计时器、面板栈和池命中情况。
+- 独立 UI 场景只显示已激活的 UI 管理器信息。没有启动根或 UI 管理器时显示提示，查看总览不会创建对象。
+- 在 Project 中选中 `Assets` 下的业务目录，用 `UPandaGF → 框架 → 创建脚本 → 服务安装器` 或 `流程状态` 创建脚本，用合法的 C# 类名命名。使用自定义 asmdef 时检查 `UPandaGF.Runtime` 与 `UPandaGF.Contracts` 引用。
+- 将服务安装器挂在 `UPGameRoot` 所在物体上，在 `Install` 中登记服务。流程状态在启动后通过 `services.Flow.Register(new MyState())` 注册，再由业务驱动切换。
+
 ## 框架、配置和发布
 
 | 功能 | 入口与输出 |
@@ -26,6 +35,6 @@
 ## 模块工具
 
 - 日志菜单提供编译宏、诊断、自检和 uGUI 面板生成。运行时日志控制台由 `UPandaLogConsole` 提供，`UPGameRootEditor` 根据 `EnableDebugModel` 自动创建/销毁场景节点。 [日志模块](../Runtime/Diagnostics/README.md) · [日志控制台](../Runtime/Composition/LogConsole/README.md)
-- 事件系统有订阅调试窗口与自检。交互评分有流程校验器、Inspector、自检、日志复盘和演示生成。任务系统提供任务资产、UI 与 3D 演示安装器。 [事件工具](CustomInspector/EventCenterModule/) · [评分工具](CustomInspector/InteractiveTaskScoringSystem/) · [任务工具](CustomInspector/TaskSystem/)
+- 事件系统有订阅调试窗口与自检。交互评分有流程校验器、Inspector、自检、日志复盘和演示生成。任务系统提供任务资产、UI 与 3D 演示安装器。 [事件工具](CustomInspector/EventCenterModule/) · [评分工具](CustomInspector/InteractiveTaskScoringSystem/) · [任务示例工具](../Samples~/Tasks/Editor/)
 - 对象池、回放、描边、载具可从 `UPandaGF → Runtime` 下对应菜单生成示例。可新建场景或向当前场景追加内容。描边模块的菜单在 `UPandaGF → Runtime → OutLine`，另有描边材质修复工具。 [示例索引](../Samples~/README.md)
 - `EditorStu` 的控件备忘录和开发案例展示 IMGUI、SerializedObject、Undo、拖放、菜单和资产工作流。 [EditorStu](EditorStu/)

@@ -3,13 +3,7 @@
     "rootNamespace": "",
     "references": [
         "UPandaGF.Contracts",
-        "UPandaGF.Core",
-        "UPandaGF.Assets",
-        "UPandaGF.UI",
-        "UPandaGF.Save",
-        "UPandaGF.Diagnostics",
-        "UPandaGF.Gameplay",
-        "Unity.TextMeshPro"
+        "UPandaGF.Assets"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

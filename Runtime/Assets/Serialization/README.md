@@ -39,6 +39,12 @@ public static class SerializationExample
 
 普通文件上限为 64 MiB，旧回放输入上限为 128 MiB。对象图限制 100 万项、嵌套深度 64。`ReadFile` 在分配前检查文件大小，解码会验证长度与结构。对外部数据应明确文件所属类别和根类型。业务 DTO 在 IL2CPP 裁剪后仍需保留反射所需的字段与类型，框架 [link.xml](link.xml) 主要保留字典比较器相关成员。
 
+## UPM 与 IL2CPP
+
+源码位于 Assets 时，Unity 自行收集本目录的 `link.xml`。UPM 安装时，[SerializationLinkerProcessor](../../../Editor/Build/SerializationLinkerProcessor.cs) 将包缓存中的同一文件交给 UnityLinker。这样在 Player 编码清单时，字段图仍可读取 `Dictionary.Comparer` 和 `EqualityComparer.Default`。不要从包中单独删掉该文件或编辑器构建回调。
+
+发布前用实际裁剪级别验证 `AssetReferenceSerializer.Encode`、热更缓存写入和下一次启动时的读回。仅加载随包清单覆盖不到编码分支。项目自定义类型仍需自行保留反射访问的成员。
+
 ## 迁移和发布
 
 1. 旧格式存档使用 `LoadFile<T>` 读取。默认先恢复未完成的提交，读成功后生成和复验新数据，再以事务替换文件。备份使用 `.legacy.bak`，已有备份内容不同时使用带唯一标识的备份名。迁移失败时返回已读对象并记录警告。

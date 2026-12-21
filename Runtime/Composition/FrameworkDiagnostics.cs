@@ -14,6 +14,8 @@ namespace UPandaGF
         public ResourceLoaderDiagnostics Resources { get; internal set; }
         public AssetBundleDiagnostics AssetBundles { get; internal set; }
         public int SceneScopes { get; internal set; }
+        public int SceneOwnedCount { get; internal set; }
+        public int TimerEntries { get; internal set; }
         public int PendingSceneRequests { get; internal set; }
         public int OpenPanels { get; internal set; }
         public int PendingPanels { get; internal set; }
@@ -23,6 +25,21 @@ namespace UPandaGF
 
     public static class FrameworkDiagnostics
     {
+        /// <summary>只读取已激活对象。独立 UI 不会因查看诊断而隐式启动游戏根。</summary>
+        public static FrameworkDiagnosticsSnapshot CaptureRunning()
+        {
+            var root = UnityEngine.Object.FindObjectOfType<UPGameRoot>();
+            var snapshot = Capture(root);
+            if (root != null) return snapshot;
+            var ui = UnityEngine.Object.FindObjectOfType<UIManager>();
+            if (ui != null)
+            {
+                snapshot.FrameworkState = "StandaloneUI";
+                CaptureUI(snapshot, ui);
+            }
+            return snapshot;
+        }
+
         public static FrameworkDiagnosticsSnapshot Capture(UPGameRoot root)
         {
             var snapshot = new FrameworkDiagnosticsSnapshot();
@@ -42,6 +59,8 @@ namespace UPandaGF
             {
                 if (services.ResourceLoader != null) snapshot.Resources = services.ResourceLoader.GetDiagnostics();
                 snapshot.SceneScopes = services.SceneService.DiagnosticScopeCount;
+                snapshot.SceneOwnedCount = services.SceneService.DiagnosticOwnedCount;
+                snapshot.TimerEntries = services.TimerService.DiagnosticEntryCount;
                 snapshot.PendingSceneRequests = services.SceneService.DiagnosticPendingRequestCount;
                 snapshot.Modules.Add(new FrameworkModuleDiagnostic("SceneService",
                     services.SceneService.HasPendingRequests ? FrameworkModuleState.Running : FrameworkModuleState.Ready,
@@ -55,17 +74,18 @@ namespace UPandaGF
 
             var bundleLoader = root.AssetLoader != null ? root.AssetLoader.BundleLoader : null;
             if (bundleLoader != null) snapshot.AssetBundles = bundleLoader.GetDiagnostics();
-            var ui = root.RootUIManager;
-            if (ui != null)
-            {
-                snapshot.UI = ui.CaptureDiagnostics();
-                snapshot.OpenPanels = snapshot.UI.OpenPanels;
-                snapshot.PendingPanels = snapshot.UI.PendingPanels;
-                snapshot.Modules.Add(new FrameworkModuleDiagnostic("UI",
-                    snapshot.UI.PendingPanels > 0 ? FrameworkModuleState.Running : FrameworkModuleState.Ready,
-                    detail: $"打开 {snapshot.UI.OpenPanels} / 加载 {snapshot.UI.PendingPanels} / 池 {snapshot.UI.PooledPanels}"));
-            }
+            if (root.RootUIManager != null) CaptureUI(snapshot, root.RootUIManager);
             return snapshot;
+        }
+
+        private static void CaptureUI(FrameworkDiagnosticsSnapshot snapshot, UIManager ui)
+        {
+            snapshot.UI = ui.CaptureDiagnostics();
+            snapshot.OpenPanels = snapshot.UI.OpenPanels;
+            snapshot.PendingPanels = snapshot.UI.PendingPanels;
+            snapshot.Modules.Add(new FrameworkModuleDiagnostic("UI",
+                snapshot.UI.PendingPanels > 0 ? FrameworkModuleState.Running : FrameworkModuleState.Ready,
+                detail: $"打开 {snapshot.UI.OpenPanels} / 加载 {snapshot.UI.PendingPanels} / 池 {snapshot.UI.PooledPanels}"));
         }
     }
 }

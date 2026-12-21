@@ -872,7 +872,8 @@ namespace UPandaGF
                 + " / 资源请求 " + bundles.PendingAssets + " / 退役 " + bundles.RetiringBundles
                 + " / 引用 " + bundles.LeasePins,
                 icons != null ? icons.showMemoryImage : null);
-            DrawInfo(ref y, width, "场景", "作用域 " + snapshot.SceneScopes + " / 待处理请求 " + snapshot.PendingSceneRequests,
+            DrawInfo(ref y, width, "场景", "作用域 " + snapshot.SceneScopes + " / 登记 " + snapshot.SceneOwnedCount
+                + " / 待处理请求 " + snapshot.PendingSceneRequests + " / 计时器 " + snapshot.TimerEntries,
                 icons != null ? icons.showSceneImage : null);
             UIDiagnosticsSnapshot ui = snapshot.UI;
             DrawInfo(ref y, width, "UI",
@@ -933,7 +934,7 @@ namespace UPandaGF
         {
             if (diagnostics == null || Time.realtimeSinceStartup >= nextDiagnosticsAt)
             {
-                diagnostics = FrameworkDiagnostics.Capture(UPGameRoot.Instance);
+                diagnostics = FrameworkDiagnostics.CaptureRunning();
                 nextDiagnosticsAt = Time.realtimeSinceStartup + 0.5f;
             }
             return diagnostics;

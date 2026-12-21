@@ -76,8 +76,7 @@ await services.UI.ShowPanelAsync<SettingsPanel>();                 // 默认从�
 await services.UI.ShowPanelAsync<SettingsPanel>(SettingsCategory.Input); // 指定起始分区
 ```
 
-面板预制体已随包提供（`Resources/UI/SettingsPanel`）；若修改了根节点尺寸/锚点，可运行菜单
-`UPandaGF/UI/生成设置面板预制体` 重新生成。布局与行由代码构建，**新增设置项不需要重新生成预制体**。
+设置面板已随包提供，资源路径为 `UI/SettingsPanel`。使用 `UPandaGF/UI/生成设置面板预制体` 时，源码安装会在实际框架目录内重新生成，UPM 安装会定位并校验包内预制体，避免产生同名资源。脚本可通过 `SettingsPanelGenerator.ResolvedPrefabPath` 取得当前路径。布局与行由代码构建，**新增设置项不需要重新生成预制体**。
 
 ## 新增一个设置项（扩展点）
 

@@ -2,8 +2,10 @@
 using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UPandaGF;
+using UPandaGF.GFEditor;
 
 namespace UPandaGF.Tests
 {
@@ -195,6 +197,25 @@ namespace UPandaGF.Tests
     /// <summary>设置面板预制体资源校验：确保包内 Resources/UI/SettingsPanel 存在且挂了 SettingsPanel。</summary>
     public class SettingsPanelAssetTests
     {
+        [Test]
+        public void GeneratorDoesNotDuplicatePackagePrefabInAssets()
+        {
+            var prefab = Resources.Load<GameObject>("UI/SettingsPanel");
+            Assert.IsNotNull(prefab);
+            string original = AssetDatabase.GetAssetPath(prefab);
+            Assert.AreEqual(original, SettingsPanelGenerator.ResolvedPrefabPath);
+            string guid = AssetDatabase.AssetPathToGUID(original);
+            Assert.AreEqual("164fb3f9f590ad84bafddf8d5e989d51", guid);
+            // 只在包安装环境调用菜单，不能改写项目中的源预制体。
+            if (original.StartsWith("Packages/", StringComparison.Ordinal))
+            {
+                Assert.IsFalse(File.Exists(SettingsPanelGenerator.PrefabPath));
+                SettingsPanelGenerator.Generate();
+                Assert.IsFalse(File.Exists(SettingsPanelGenerator.PrefabPath), "不得在 Assets 生成同名 Resources 资源");
+                Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(original));
+            }
+        }
+
         [Test]
         public void PanelPrefab_ExistsAndHasComponent()
         {

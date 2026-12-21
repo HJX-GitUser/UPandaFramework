@@ -22,7 +22,8 @@ if ($PackagePath) {
     if (-not $SkipWarmup) {
         Write-Host '预热编译（同步后的第一次导入）...'
         $warmLog = if ([string]::IsNullOrEmpty($LogPath)) { Join-Path (Get-Location) 'test-results/warmup.log' } else { "$LogPath.warmup.log" }
-        $null = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $warmLog -Arguments @('-quit') -TimeoutSeconds 900
+        $warmExit = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $warmLog -Arguments @('-quit') -TimeoutSeconds 900
+        if ($warmExit -ne 0) { exit $warmExit }
     }
 }
 
@@ -32,7 +33,7 @@ $resultsFull = [System.IO.Path]::GetFullPath($ResultsPath)
 $logFull = [System.IO.Path]::GetFullPath($LogPath)
 New-Item -ItemType Directory -Path (Split-Path $resultsFull -Parent) -Force | Out-Null
 New-Item -ItemType Directory -Path (Split-Path $logFull -Parent) -Force | Out-Null
-Remove-Item $resultsFull -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $resultsFull) { Remove-Item -LiteralPath $resultsFull -Force }
 
 if ([string]::IsNullOrEmpty($UnityPath) -or -not (Test-Path $UnityPath)) {
     throw "找不到 Unity 可执行文件。请用 -UnityPath 或环境变量 UNITY_PATH 指定：$UnityPath"
@@ -50,4 +51,5 @@ if (Test-Path $logFull) {
 }
 
 & (Join-Path $PSScriptRoot 'check-test-results.ps1') -Path $resultsFull -MinTotal $MinTotal
+if ($exitCode -ne 0) { exit $exitCode }
 exit $LASTEXITCODE

@@ -17,7 +17,7 @@ concurrency:
 
 env:
   UNITY_VERSION: 2021.3.45f2c1
-  PACKAGE_PATH: ${{ github.workspace }}
+  PACKAGE_PATH: ${{ github.workspace }}/framework
 
 jobs:
   package:
@@ -39,9 +39,11 @@ jobs:
         run: python3 Tools/ci/check_asmdef_settings.py
       - name: 验证 PowerShell 与 Bash 对 NUnit 报告的判定
         run: python3 Tools/ci/test_check_results.py
+      - name: 验证包安装、重复依赖和目录边界
+        run: python3 Tools/ci/test_package_install.py
 
   test:
-    name: 测试 · ${{ matrix.unityVersion }} · ${{ matrix.testMode }}
+    name: 测试 · ${{ matrix.install }} · ${{ matrix.unityVersion }} · ${{ matrix.testMode }}
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -49,12 +51,15 @@ jobs:
       fail-fast: false
       matrix:
         unityVersion: [ '2021.3.45f2c1', '2022.3.53f1c1' ]
+        install: [ assets, upm ]
         testMode: [ editmode, playmode ]
         include:
           - testMode: editmode
-            minTests: 68
+            minTests: 154
+            assembly: UPandaGF.Tests.EditMode
           - testMode: playmode
-            minTests: 383
+            minTests: 414
+            assembly: UPandaGF.Tests
     steps:
       - name: 要求已配置宿主工程
         run: |
@@ -63,14 +68,26 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+        with:
+          path: framework
       - name: 检出宿主 Unity 工程
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.UNITY_PROJECT_REPOSITORY }}
           token: ${{ secrets.HOST_PROJECT_TOKEN || github.token }}
           path: host-project
-      - name: 同步包到宿主工程
-        run: bash Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
+      - name: 同步源码到宿主工程
+        if: matrix.install == 'assets'
+        run: bash framework/Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
+      - name: 将当前检出作为 UPM 依赖并启用包测试
+        if: matrix.install == 'upm'
+        run: python3 framework/Tools/ci/configure_upm.py host-project "$PACKAGE_PATH"
+      - name: 导入示例并随编辑器测试检查编译
+        if: matrix.install == 'upm' && matrix.testMode == 'editmode'
+        run: |
+          mkdir -p host-project/Assets
+          test ! -e host-project/Assets/UPandaCISamples
+          cp -R framework/Samples~ host-project/Assets/UPandaCISamples
       - name: 运行 Unity 测试
         uses: game-ci/unity-test-runner@v4
         env:
@@ -82,18 +99,19 @@ jobs:
           projectPath: host-project
           unityVersion: ${{ matrix.unityVersion }}
           testMode: ${{ matrix.testMode }}
+          customParameters: -assemblyNames ${{ matrix.assembly }}
           # 中国版 Unity 需要自建镜像；未设置变量时走 GameCI 默认镜像。
           customImage: ${{ matrix.unityVersion == '2021.3.45f2c1' && vars.UNITY_IMAGE_2021_3 || vars.UNITY_IMAGE_2022_3 }}
-          artifactsPath: test-results/${{ matrix.unityVersion }}-${{ matrix.testMode }}
+          artifactsPath: test-results/${{ matrix.install }}-${{ matrix.unityVersion }}-${{ matrix.testMode }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
       - name: 结果校验（通过数须达到基线，跳过不计入）
         if: always()
-        run: bash Tools/ci/check-test-results.sh "test-results/${{ matrix.unityVersion }}-${{ matrix.testMode }}" --min "${{ matrix.minTests }}"
+        run: bash framework/Tools/ci/check-test-results.sh "test-results/${{ matrix.install }}-${{ matrix.unityVersion }}-${{ matrix.testMode }}" --min "${{ matrix.minTests }}"
       - name: 归档测试结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-${{ matrix.unityVersion }}-${{ matrix.testMode }}
+          name: test-results-${{ matrix.install }}-${{ matrix.unityVersion }}-${{ matrix.testMode }}
           path: test-results/
           if-no-files-found: warn
 
@@ -121,6 +139,8 @@ jobs:
             buildMethod: UPandaGF.GFEditor.FrameworkBuildPipeline.BuildWindows64
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: framework
       - name: 检出宿主 Unity 工程
         uses: actions/checkout@v4
         with:
@@ -128,7 +148,7 @@ jobs:
           token: ${{ secrets.HOST_PROJECT_TOKEN || github.token }}
           path: host-project
       - name: 同步包到宿主工程
-        run: bash Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
+        run: bash framework/Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
       - name: 构建 Player
         uses: game-ci/unity-builder@v4
         env:
@@ -145,6 +165,12 @@ jobs:
           buildMethod: ${{ matrix.buildMethod }}
           buildPath: Build
           allowDirtyBuild: true
+      - name: 检查 Player 必需文件
+        run: |
+          target="${{ matrix.target }}"
+          folder="$target"
+          if [ "$target" = StandaloneWindows64 ]; then folder=Windows; fi
+          bash framework/Tools/ci/build-player.sh --check-only "$target" host-project "Build/$folder"
       - name: 归档构建产物
         if: always()
         uses: actions/upload-artifact@v4

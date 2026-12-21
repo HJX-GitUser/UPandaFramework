@@ -1,0 +1,11 @@
+using UnityEngine;
+using UPandaGF;
+
+// 挂在 UPGameRoot 所在物体上。只填写需要替换的服务，外部实例由提供方管理。
+public sealed class #SCRIPTNAME# : MonoBehaviour, IGameServiceInstaller
+{
+    public void Install(GameServiceRegistry registrations)
+    {
+        // 例如 registrations.Log = myLogService;
+    }
+}

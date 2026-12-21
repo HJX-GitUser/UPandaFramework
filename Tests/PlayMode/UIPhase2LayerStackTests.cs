@@ -329,6 +329,98 @@ namespace UPandaGF.Tests
         }
 
         [UnityTest]
+        public IEnumerator ConsoleDiagnosticsObserveStandaloneUIWithoutStartingGameRoot()
+        {
+            Assert.IsNull(UnityEngine.Object.FindObjectOfType<UPGameRoot>());
+            var opened = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(opened);
+            var host = new GameObject("DiagnosticProbe");
+            objects.Add(host);
+            host.SetActive(false);
+            var console = host.AddComponent<UPandaLogConsole>();
+            var method = typeof(UPandaLogConsole).GetMethod("GetDiagnostics",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Assert.IsNotNull(method);
+            var snapshot = (FrameworkDiagnosticsSnapshot)method.Invoke(console, null);
+            Assert.IsNull(UnityEngine.Object.FindObjectOfType<UPGameRoot>(), "查看诊断不能启动游戏根");
+            Assert.AreEqual(1, snapshot.OpenPanels);
+            Assert.AreEqual("UI/Phase2Main", snapshot.UI.Panels[0].Key);
+        }
+
+        [UnityTest]
+        public IEnumerator ScopedPoolCyclesDoNotAccumulateCloseCallbacks()
+        {
+            using (var scope = new LifetimeScope("长驻场景"))
+            {
+                var first = ui.OpenInScopeAsync<Phase3PooledPanel>(scope);
+                assets.Next().SetResult(prefab);
+                yield return Wait(first);
+                var panel = first.Result.Panel;
+                ui.ClosePanel<Phase3PooledPanel>();
+                // 首次加载和预热不计入采样。池命中时在同一帧完成，避免跨帧混入其他系统的分配。
+                const int cycles = 256;
+                var watch = new System.Diagnostics.Stopwatch();
+                var counter = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+                var allocated = counter == null ? null : (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), counter);
+                long probe = allocated?.Invoke() ?? 0;
+                GC.KeepAlive(new byte[1024]);
+                if (allocated != null && allocated() == probe) allocated = null;
+                long heap = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+                int collections = GC.CollectionCount(0);
+                long before = allocated?.Invoke() ?? 0;
+                watch.Start();
+                for (int i = 0; i < cycles; i++)
+                {
+                    var task = ui.OpenInScopeAsync<Phase3PooledPanel>(scope);
+                    if (!task.IsCompleted || !ReferenceEquals(task.Result?.Panel, panel))
+                        Assert.Fail("预热后的池化面板未同步复用");
+                    ui.ClosePanel<Phase3PooledPanel>();
+                }
+                watch.Stop();
+                long bytes = allocated == null ? -1 : allocated() - before;
+                heap = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong() - heap;
+                collections = GC.CollectionCount(0) - collections;
+                int retained = scope.DiagnosticOwnedCount;
+                Debug.Log($"[UPandaPerf] cycles={cycles} totalMs={watch.Elapsed.TotalMilliseconds:F3} allocatedBytes={bytes} heapDelta={heap} collections={collections} retained={retained}");
+                Assert.AreEqual(0, retained, "已关闭面板不应在长驻作用域中累积关闭回调");
+                Assert.AreEqual(cycles, ui.CaptureDiagnostics().PoolHits);
+                Assert.AreEqual(1, ui.CaptureDiagnostics().InstancesCreated);
+                Assert.AreEqual(0, assets.Released);
+                // 低内存清池不会清空面板注册，加载中的请求仍应完成。
+                var main = ui.OpenAsync<Phase2MainPanel>();
+                var request = assets.Next();
+                ui.ClearPanelPool();
+                request.SetResult(prefab);
+                yield return Wait(main);
+                yield return null;
+                Assert.IsTrue(main.Result.IsOpen);
+                Assert.AreEqual(0, ui.DiagnosticPooledPanelCount);
+                Assert.AreEqual(1, assets.Released);
+                ui.ResetForHotUpdate();
+                yield return null;
+                Assert.AreEqual(2, assets.Released);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReducingPoolLimitReleasesIdleLeasesWithoutClosingLivePanels()
+        {
+            var first = ui.OpenAsync<Phase3PooledPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(first);
+            ui.ClosePanel<Phase3PooledPanel>();
+            var main = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(main);
+            ui.MaxPooledPerPath = 0;
+            Assert.AreEqual(0, ui.CaptureDiagnostics().PooledPanels);
+            yield return null;
+            Assert.AreEqual(1, assets.Released);
+            Assert.IsTrue(main.Result.IsOpen);
+        }
+
+        [UnityTest]
         public IEnumerator ZeroCapacityDestroysPanelAndReturnsLease()
         {
             ui.MaxPooledPerPath = 0;

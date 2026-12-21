@@ -79,25 +79,37 @@ namespace UPandaGF
                     output.Add(new UIPoolEntryDiagnostic { Key = pair.Key, Count = pair.Value.Count });
         }
 
-        internal int Clear(ILogService log)
+        internal int Clear(ILogService log) => Trim(0, log);
+
+        internal int Trim(int capacity, ILogService log)
         {
-            int destroyed = 0;
+            // 先摘出待销毁实例，再触发用户登记的清理回调，避免重入时修改正在枚举的池。
+            List<GameObject> retired = null;
             foreach (var stack in entries.Values)
             {
-                while (stack.Count > 0)
+                while (stack.Count > capacity)
                 {
-                    GameObject instance = stack.Pop();
+                    var instance = stack.Pop();
                     if (instance == null) continue;
-                    try { instance.GetComponent<BasePanel>()?.DisposeEventScopes(); }
-                    catch (Exception e) { log.LogException(e); }
-                    Object.Destroy(instance);
-                    destroyed++;
+                    if (retired == null) retired = new List<GameObject>();
+                    retired.Add(instance);
                 }
             }
-            entries.Clear();
-            if (root != null) Object.Destroy(root.gameObject);
-            root = null;
-            return destroyed;
+            if (capacity == 0)
+            {
+                entries.Clear();
+                if (root != null) Object.Destroy(root.gameObject);
+                root = null;
+            }
+            if (retired == null) return 0;
+            foreach (var instance in retired)
+            {
+                if (instance == null) continue;
+                try { instance.GetComponent<BasePanel>()?.DisposeEventScopes(); }
+                catch (Exception e) { log.LogException(e); }
+                Object.Destroy(instance);
+            }
+            return retired.Count;
         }
     }
 }

@@ -27,8 +27,17 @@ namespace UPandaGF
     public sealed class DisposableAction : IDisposable
     {
         private Action action;
+        private LifetimeScope owner;
         public DisposableAction(Action action) { this.action = action; }
-        public void Dispose() { var value = action; action = null; value?.Invoke(); }
+        internal DisposableAction(Action action, LifetimeScope owner) : this(action) { this.owner = owner; }
+        public void Dispose()
+        {
+            var value = action;
+            action = null;
+            owner?.Forget(this);
+            owner = null;
+            value?.Invoke();
+        }
     }
     /// <summary>
     /// 主线程作用域。先取消任务，再逆序释放持有物；迟到的持有物立即归还。
@@ -45,6 +54,19 @@ namespace UPandaGF
         public string Name { get; }
         public CancellationToken Token => token;
         public bool IsDisposed { get; private set; }
+        /// <summary>当前登记项数。用于核对长驻作用域内的临时面板和事件订阅是否及时解绑。</summary>
+        public int DiagnosticOwnedCount => owned.Count;
+        internal void Forget(DisposableAction registration)
+        {
+            // Dispose 逆序遍历期间不改动列表，已执行的凭据再次 Dispose 只会空操作。
+            if (IsDisposed) return;
+            for (int i = owned.Count - 1; i >= 0; --i)
+            {
+                if (!ReferenceEquals(owned[i], registration)) continue;
+                owned.RemoveAt(i);
+                return;
+            }
+        }
         public LifetimeScope(string name) { Name = name; token = lifetime.Token; }
         /// <summary>
         /// 登记一个持有物。

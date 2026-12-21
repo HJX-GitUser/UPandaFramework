@@ -1,0 +1,27 @@
+using System.Threading;
+using System.Threading.Tasks;
+using UPandaGF;
+
+// 启动后用 services.Flow.Register(new #SCRIPTNAME#()) 注册，由外部驱动切换。
+public sealed class #SCRIPTNAME# : IGameState
+{
+    public string Id => nameof(#SCRIPTNAME#);
+
+    public bool CanEnter(GameFlowContext context, out string reason)
+    {
+        reason = null;
+        return true;
+    }
+
+    public Task EnterAsync(GameFlowContext context, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
+
+    public Task ExitAsync(CancellationToken token)
+    {
+        // 在此释放本状态持有的资源与订阅。
+        return Task.CompletedTask;
+    }
+}

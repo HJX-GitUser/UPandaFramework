@@ -53,6 +53,8 @@ namespace UPandaGF
         /// <summary>Tick 遍历期间新增的计时器（下一轮再并入 timers）。</summary>
         private readonly List<Entry> pending = new List<Entry>();
         private bool ticking, disposed;
+        /// <summary>当前已登记的条目，含下一帧生效和等待清理的条目。</summary>
+        public int DiagnosticEntryCount => timers.Count + pending.Count;
 
         /// <summary>延时回调。seconds &lt;= 0 时也会推迟到下一次 Tick；scaled=false 用真实时间（暂停也会走）。</summary>
         public ITimerHandle Delay(float seconds, Action callback, bool scaled = true)
@@ -106,7 +108,7 @@ namespace UPandaGF
         /// <summary>推进所有计时器；scaledDelta 传暂停感知的时间（暂停时为 0），unscaledDelta 传真实帧时间。</summary>
         public void Tick(float scaledDelta, float unscaledDelta)
         {
-            if (disposed) return;
+            if (disposed || ticking) return;
             // 防御负数 delta（时间回拨/编辑器异常）
             if (scaledDelta < 0f) scaledDelta = 0f;
             if (unscaledDelta < 0f) unscaledDelta = 0f;
@@ -122,7 +124,9 @@ namespace UPandaGF
                     entry.remaining -= entry.scaled ? scaledDelta : unscaledDelta;
                     if (entry.remaining > 0f) continue;
                     Fire(entry);
-                    if (entry.repeat && !entry.canceled)
+                    // 回调或同步延续可能已经关闭服务并清空列表。
+                    if (disposed) return;
+                    if (entry.repeat && !entry.completed && !entry.canceled)
                     {
                         // 大 delta 只补触发一次，避免卡顿后单帧内回调风暴
                         entry.remaining += entry.interval;
@@ -151,8 +155,12 @@ namespace UPandaGF
         /// <summary>释放取消注册句柄（不释放会一直把 Entry 挂在 CancellationTokenSource 上）。</summary>
         private static void Release(Entry entry)
         {
+            // 调用方可能继续持有已结束的计时器句柄，不能由它保留业务回调及上下文。
+            entry.callback = null;
+            entry.completion = null;
             if (!entry.hasRegistration) return;
             entry.registration.Dispose();
+            entry.registration = default;
             entry.hasRegistration = false;
         }
         /// <summary>关闭：取消所有计时器并结束仍挂着的 await；之后 Schedule 会抛 ObjectDisposedException。</summary>

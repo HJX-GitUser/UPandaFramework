@@ -121,6 +121,16 @@ namespace UPandaGF
         /// <summary>是否还有未完成的场景操作（含调用方已放弃等待的那些）。</summary>
         public bool HasPendingRequests => pending.Count > 0;
         public int DiagnosticScopeCount => scopes.Count;
+        /// <summary>只统计场景服务仍持有的作用域内的登记项。</summary>
+        public int DiagnosticOwnedCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (var scope in scopes.Values) count += scope.DiagnosticOwnedCount;
+                return count;
+            }
+        }
         public int DiagnosticPendingRequestCount => pending.Count;
 
         /// <param name="backend">真正的加载/卸载实现；测试可替换为自己的后端。</param>

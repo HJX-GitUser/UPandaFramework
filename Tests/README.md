@@ -30,6 +30,22 @@
 
 CI 用 `Tools/ci/run-tests.*` 跑 EditMode/PlayMode，并由 `check-test-results.*` 解析 NUnit XML：每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。同步包后脚本会先做一次 `-quit` 预热编译，避免 Unity 增量导入时序导致首轮漏文件。 [CI 说明](../Tools/ci/README.md)
 
+## 0.9.2 至 0.9.4 定向回归
+
+- EditMode 的 `Timer_DisposeInsideCallbackCancelsPendingWork` 检查回调中关闭服务时能否安全取消新增的异步延时。
+- PlayMode 的 `EarlyUnsubscribeRemovesRegistrationFromLongLivedScope` 覆盖提前退订，`ScopedPoolCyclesDoNotAccumulateCloseCallbacks` 检查预热后 256 次面板复用，均要求内置作用域登记回到基线。
+- `ReducingPoolLimitReleasesIdleLeasesWithoutClosingLivePanels` 检查缩容、清池与租约归还，同时保留已打开和加载中的面板。`ConsoleDiagnosticsObserveStandaloneUIWithoutStartingGameRoot` 检查独立 UI 诊断不会拉起游戏根。
+- 在 PlayMode 日志中搜索 `[UPandaPerf]`。耗时、Mono 堆变化和 GC 次数用于同环境对照。分配计数探针不可用时 `allocatedBytes=-1`。堆变化不能换算成总分配量，运行时间和堆变化均不作为通过条件。
+
+## 安装与 CI 回归
+
+- EditMode 的 `PlayerLinkerCanResolveDictionaryPreservationRules` 检查源码与 UPM 安装时的字典反射保留规则。升级时还需在开启裁剪的 Player 中执行字典编码、热更提交与重新读取。
+- 构建脚本回归使用临时替身，验证空目录、缺少运行依赖、WebGL 关键文件不完整或零字节 APK 均不能通过。复制回归检查保留嵌套的 `ShaderLibrary/Library`，排除包根缓存。
+
+- 分别使用 Assets 源码和 UPM 安装。EditMode 的 `SettingsPanelAssetTests` 校验预制体 GUID、运行时资源路径、生成器定位和包模式下的重复生成。仅在包安装时调用生成菜单，保留项目中已有的源码预制体。
+- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 154 和 414 项通过。宿主自带测试不计入框架基线。
+- 在仓库根运行 `python3 Tools/ci/test_package_install.py` 与 `python3 Tools/ci/test_check_results.py`，验证同步目录、清单合并、重复安装、异常退出和报告校验。参见 [CI 指南](../Tools/ci/README.md)。
+
 ## 0.9.0 定向回归
 
 在 PlayMode 中按类名筛选以下用例。

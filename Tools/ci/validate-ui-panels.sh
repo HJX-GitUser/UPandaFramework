@@ -13,11 +13,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -x "$UNITY_PATH" ] || { echo "Unity 不可执行：$UNITY_PATH" >&2; exit 2; }
 
 if [ -n "$PACKAGE_PATH" ]; then
-    "$SCRIPT_DIR/sync-package.sh" "$PROJECT_PATH" "$PACKAGE_PATH"
+    bash "$SCRIPT_DIR/sync-package.sh" "$PROJECT_PATH" "$PACKAGE_PATH"
 fi
 
 mkdir -p "$(dirname "$LOG_PATH")"
-rm -f "$LOG_PATH" "${PROJECT_PATH%/}/Temp/UnityLockfile"
+rm -f "$LOG_PATH"
 
 set +e
 "$UNITY_PATH" -batchmode -nographics -projectPath "$PROJECT_PATH" \

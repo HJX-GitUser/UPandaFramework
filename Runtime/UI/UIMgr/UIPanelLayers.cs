@@ -17,6 +17,14 @@ namespace UPandaGF
         public Type panelType;
         public BasePanel panel;
         public ILifetimeScope scope;
+        public IDisposable scopeCleanup;
+        internal void DetachScope()
+        {
+            scope = null;
+            var cleanup = scopeCleanup;
+            scopeCleanup = null;
+            cleanup?.Dispose();
+        }
         public PanelState state;
         public int generation;
         public E_UI_Layer layer;

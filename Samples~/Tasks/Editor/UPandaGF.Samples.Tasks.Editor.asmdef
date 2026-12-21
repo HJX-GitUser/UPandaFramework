@@ -2,6 +2,7 @@
   "name": "UPandaGF.Samples.Tasks.Editor",
   "references": [
     "UPandaGF.Samples.Tasks",
+    "UPandaGF.Samples.InteractiveScoringDemo",
     "UPandaGF.Editor",
     "UPandaGF.Runtime",
     "UPandaGF.Contracts",

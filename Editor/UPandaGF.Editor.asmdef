@@ -8,11 +8,9 @@
         "UPandaGF.Assets",
         "UPandaGF.UI",
         "UPandaGF.Localization",
-        "UPandaGF.Audio",
         "UPandaGF.Save",
         "UPandaGF.Diagnostics",
         "UPandaGF.Gameplay",
-        "UPandaGF.Gameplay.Tasks",
         "UPandaGF.Gameplay.InteractiveScoring",
         "UPandaGF.Gameplay.Replay"
     ],

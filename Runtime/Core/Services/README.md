@@ -70,4 +70,8 @@ WebGL 上 `Save` 写入 Unity 的虚拟文件系统。需要确认浏览器持�
 
 ## 诊断和验证
 
-`FrameworkDiagnostics.Capture(UPGameRoot.Instance)` 可读取场景请求和作用域、流程、前后台状态、面板与资源计数。日志控制台的框架诊断页使用同一份快照。基础服务可在 EditMode 验证，作用域、原生场景和面板所有权用 PlayMode 测试覆盖。 [诊断入口](../../Composition/FrameworkDiagnostics.cs) · [基础服务测试](../../../Tests/EditMode/FoundationServiceTests.cs) · [作用域与场景回归](../../../Tests/PlayMode/P1RegressionTests.cs)
+`scope.OwnCleanup(action)` 返回可提前释放的句柄，提前释放和作用域销毁合计只执行一次清理。内置 `LifetimeScope` 会移除提前释放的清理登记，`DiagnosticOwnedCount` 可用于检查反复开关面板和退订前后的持有数。自定义作用域按自己的 `Own` 实现管理句柄。
+
+`TimerService.DiagnosticEntryCount` 包括当前条目与回调期间新增的待处理条目。取消的条目可以保留到下一次 Tick。回调中关闭服务会取消待处理延时，并停止本轮遍历。
+
+`FrameworkDiagnostics.CaptureRunning()` 在主线程查找已激活的游戏根或独立 UI，适合低频调试。已持有根引用时用 `FrameworkDiagnostics.Capture(root)` 可读取场景请求和作用域、流程、前后台状态、面板与资源计数。日志控制台的框架诊断页使用同一份快照。基础服务可在 EditMode 验证，作用域、原生场景和面板所有权用 PlayMode 测试覆盖。 [诊断入口](../../Composition/FrameworkDiagnostics.cs) · [基础服务测试](../../../Tests/EditMode/FoundationServiceTests.cs) · [作用域与场景回归](../../../Tests/PlayMode/P1RegressionTests.cs)

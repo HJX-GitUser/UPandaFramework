@@ -129,7 +129,8 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 ## 面板池与诊断
 
 - `[UILoadInfo(..., pool = true)]` 的面板关闭后不销毁，而是从层级移入 `UIPanelPool`；再次打开优先复用实例和控件缓存。
-- `UIManager.MaxPooledPerPath` 控制每个路径的空闲实例上限（默认 2，`0` 关闭缓存）。池化实例在 `ResetForHotUpdate`、`Shutdown` 或池清空时销毁并归还预制体租约。
+- `UIManager.MaxPooledPerPath` 控制每个路径的空闲实例上限（默认 2，`0` 关闭缓存）。通过该属性调低上限时立即移出超额实例。关闭面板时解除本次打开的作用域登记，复用时重新登记。
+- `UIManager.ClearPanelPool()` 只清空空闲实例，保留已打开面板与加载请求。`UPGameRoot` 收到低内存通知时清空所属 UI 的空闲池。独立入口可自行调用。热更重置和关闭管理器也会清池。Unity 延迟销毁对象，检查预制体租约归还时请等到销毁完成。
 - 复用实例保留 `Events` 控件绑定；每次关闭释放 `OpenEvents` 并调用 `OnClose`，每次打开重新调用 `OnOpen`。业务订阅应放在 `OpenEvents`，不要放进 `Events`。
 - `UIManager.CaptureDiagnostics()` 返回 `UIDiagnosticsSnapshot`，包含面板状态/层级/排序/模态/暂停/池标记、加载与打开耗时、池命中/未命中/创建/回收/销毁；`FrameworkDiagnostics.Capture(root).UI` 和日志控制台诊断页也会展示。
 
