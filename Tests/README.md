@@ -30,6 +30,17 @@
 
 GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-results.sh` 校验 NUnit XML。每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。本地 `run-tests.ps1` 传入 `-PackagePath` 时默认先用 `-quit` 预热编译，`run-tests.sh` 同步后直接运行测试。两种本地脚本均按测试平台运行，包含宿主测试。 [CI 说明](../Tools/ci/README.md)
 
+## 0.9.9 定向回归
+
+- EditMode 筛选 [LogConfigEditorTests](EditMode/LogConfigEditorTests.cs)，覆盖移除独立配置入口、根配置保存、无效文件保护、未知字段与元数据保留。
+
+- PlayMode 筛选 [LogConfigStartupTests](PlayMode/LogConfigStartupTests.cs)，覆盖不同版本根配置的内嵌值、缺字段默认值、快照隔离、级别过滤、文件写入关闭和必需文本缺失。文件输出请在启用和未启用 `OPEN_PLOG` 的构建中分别验证。
+- [LogConsoleRegressionTests](PlayMode/LogConsoleRegressionTests.cs) 覆盖预挂控制台、动态挂入和根节点显式引用的实例。验证关闭时阻止错误弹出、手动打开与后台入队，并核对根关闭后的退订和独立控制台行为。
+
+- EditMode 筛选 `BundleVariantTests`，覆盖文件夹与显式分配、同名数量、修复后清理及其他警告保留。
+- PlayMode 筛选 `UIPhase2LayerStackTests`，新增旧字段置空时的模态关闭、只读视图与旧字段隔离、销毁与重置回归。
+- 在框架 Git 仓库运行 `python3 -B Tools/ci/test_export_upm.py`。分包的安装步骤及引用检查范围见[核心包与扩展](../Documentation~/MODULES.md)。
+
 ## 0.9.6 到 0.9.8 定向回归
 
 - [任务提交](PlayMode/QuestTurnInTests.cs)覆盖逐项重试、入账收据、重入、读档续发、旧档和下一轮日常任务。[交互评分](PlayMode/ScoringHostTests.cs)覆盖同名实体、嵌套宿主、换绑、销毁和持久化日志。
@@ -57,7 +68,7 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 构建脚本回归使用临时替身，验证空目录、缺少运行依赖、WebGL 关键文件不完整或零字节 APK 均不能通过。复制回归检查保留嵌套的 `ShaderLibrary/Library`，排除包根缓存。
 
 - 分别使用 Assets 源码和 UPM 安装。EditMode 的 `SettingsPanelAssetTests` 校验预制体 GUID、运行时资源路径、生成器定位和包模式下的重复生成。仅在包安装时调用生成菜单，保留项目中已有的源码预制体。
-- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 167 和 446 项通过。宿主自带测试不计入框架基线。
+- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 186 和 461 项通过。宿主自带测试不计入框架基线。
 - 在仓库根运行 `python3 Tools/ci/test_package_install.py` 与 `python3 Tools/ci/test_check_results.py`，验证同步目录、清单合并、重复安装、异常退出和报告校验。参见 [CI 指南](../Tools/ci/README.md)。
 
 ## 0.9.0 定向回归
@@ -81,6 +92,12 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 在仓库根目录运行 `python3 Tools/ci/test_check_results.py`，对比两个检查器处理相同 NUnit 样本时的退出状态。定向测试不替代全量基线校验。
 
 ## 历史与发布验证
+
+0.9.9 在 Unity 2021.3.45f2c1 源码和本地 Git UPM 宿主分别通过 186 项 EditMode、461 项 PlayMode 和 2 项太空场景测试。Unity 2022.3.53f1c1 空白工程安装完整 `file:` 包，启用 Both 双输入后端，导入六组示例并编译两份模板，通过 258 项 EditMode、462 项框架 PlayMode 和 1 项示例 PlayMode。上述各组无跳过。源码版 EditMode 写出报告后曾退出超时，单独复跑通过且退出码为 0。
+
+在 Windows Mono 包中分别启用和禁用 `OPEN_PLOG`，每个包独立启动四次。验证无版本号时使用默认值、v1 内嵌设置和 v2 控制台开关。检查包内 Data 只有一份根 JSON，核对预挂控制台的订阅、入队、错误弹出和手动打开行为，以及 `openError` 过滤、启动快照隔离和运行期间文件内容不变。
+
+分包使用三个额外的独立空白工程。Unity 2022.3 分别验证仅核心、核心加全部扩展，Unity 2021.3 验证核心加任务与回放。每种组合通过 6 项 PlayMode 冒烟测试，核对事件派发、实际程序集、类型和锁文件。未安装相机扩展的两组均未引入 Cinemachine。
 
 0.9.8 的隔离宿主实测如下。两种安装方式包含相同用例。开启新输入后端后会额外编译输入映射和模拟手柄测试。
 

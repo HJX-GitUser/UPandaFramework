@@ -13,6 +13,10 @@
 
 PlayMode 回归依赖宿主工程里的测试场景/资源（`LifecycleFixtures`、`CoordinationFixtures` 等会读取 `Assets/Scenes` 与预构建 AB），因此不能在一个空工程里直接跑全量 PlayMode。
 
+## 验证独立分包
+
+在框架 Git 仓库根目录运行 `python3 -B Tools/ci/test_export_upm.py`。该命令在临时目录中实际导出核心和五个扩展，检查依赖、编辑器程序集、常用 Unity 文本资产引用、GUID、许可文件和目标目录边界。CI 在包元数据作业中运行这组测试。生成可保留的本地目录时请按[分包说明](../../Documentation~/MODULES.md)操作。完整安装的 Unity 测试仍使用下述两种模式。
+
 ## 验证两种安装方式
 
 将仓库和宿主分别检出到 `framework` 与 `host-project`。两种模式各使用一份干净的宿主，避免同一 GUID 被重复导入。以下命令从这两个目录的共同上级执行。
@@ -129,7 +133,7 @@ bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
 工作流行为：
 
 1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用。另检查非示例运行时程序集对玩法、示例和相机适配器的反向依赖，Cinemachine 由适配器引用）；
-2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业一并编译示例。只统计指定的框架程序集，EditMode 至少 167 项通过，PlayMode 至少 446 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时检查 UI 面板配置。
+2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业一并编译示例。只统计指定的框架程序集，EditMode 至少 186 项通过，PlayMode 至少 461 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时检查 UI 面板配置。
 3. 使用源码模式对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
 4. 测试 XML 与构建日志作为 artifact 上传；
 5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。

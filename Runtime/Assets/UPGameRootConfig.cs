@@ -28,7 +28,9 @@ namespace UPandaGF
     [Serializable]
     public class UPGameRootConfig
     {
-        public int schemaVersion = 1;
+        /// <summary>保存时使用的根配置版本。</summary>
+        public const int CurrentSchemaVersion = 2;
+        public int schemaVersion = CurrentSchemaVersion;
         [Tooltip("AB 构建目标，与 Unity BuildTarget 名称一致；Player 启动和构建前校验")]
         public string bundleTarget = "StandaloneWindows64";
         public InputBinding[] inputBindings = InputBinding.Defaults();
@@ -58,6 +60,9 @@ namespace UPandaGF
         [Tooltip("启用运行时日志控制台，正式包建议关闭")]
         public bool EnableDebugModel = false;
 
+        [Tooltip("日志输出、格式和文件设置。运行时控制台由 EnableDebugModel 单独控制。")]
+        public LogConfig logConfig = new LogConfig();
+
         [Tooltip("资源清单 AES 配置：必须与打包端一致，随包清单是明文时保持关闭")]
         public AssetBundleClassificationWindowConfig AssetAESConfig = new AssetBundleClassificationWindowConfig { enable = false };
     }
@@ -68,7 +73,7 @@ namespace UPandaGF
     /// </summary>
     public static class UPGameRootConfigFile
     {
-        /// <summary>StreamingAssets 下的子目录（与日志配置 LogConfig.json 同目录）</summary>
+        /// <summary>StreamingAssets 下的配置目录。</summary>
         public const string SubFolder = "Data";
 
         /// <summary>文件名（不含扩展名）</summary>
@@ -83,11 +88,11 @@ namespace UPandaGF
         /// <summary>相对 StreamingAssets 的路径（给 StreamingAssetsLoader 用，必须以 '/' 开头）</summary>
         public static string RelativePath { get { return "/" + SubFolder + "/" + FileName + ".json"; } }
 
-        /// <summary>配置 → Json 文本（带缩进，方便手改与版本管理）</summary>
+        /// <summary>深复制各模块配置。启动后允许诊断工具调整日志副本，不会改变启动快照。</summary>
         public static UPGameRootConfig Snapshot(UPGameRootConfig config)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
-            return FromJson(ToJson(config));
+            return FromJson(JsonUtility.ToJson(config));
         }
         public static UPGameRootConfig SnapshotAndValidate(UPGameRootConfig config, bool isEditor, string expectedBundleTarget = null)
         {
@@ -100,7 +105,8 @@ namespace UPandaGF
         {
             var errors = new System.Collections.Generic.List<string>();
             if (value == null) { errors.Add("配置为空"); return errors; }
-            if (value.schemaVersion != 1) errors.Add("不支持的 schemaVersion：" + value.schemaVersion);
+            if (value.schemaVersion != 1 && value.schemaVersion != UPGameRootConfig.CurrentSchemaVersion)
+                errors.Add("不支持的 schemaVersion：" + value.schemaVersion);
             if (!Enum.IsDefined(typeof(AssetLoaddingMethod), value.method)) errors.Add("资源加载模式无效");
             if (!isEditor && value.method == AssetLoaddingMethod.Editor) errors.Add("Player 禁止使用 Editor 资源加载模式");
             if (value.method == AssetLoaddingMethod.NoAssetBundle && value.enableAssetUpdate) errors.Add("NoAssetBundle 模式不支持资源热更，请关闭 enableAssetUpdate");
@@ -154,7 +160,10 @@ namespace UPandaGF
         }
         public static string ToJson(UPGameRootConfig config)
         {
-            return JsonUtility.ToJson(config ?? new UPGameRootConfig(), true);
+            // 旧场景也输出完整根配置，写盘时不改动 Inspector 对象。
+            if (config == null) config = new UPGameRootConfig();
+            else if (config.schemaVersion == 1) config = Snapshot(config);
+            return JsonUtility.ToJson(config, true);
         }
 
         /// <summary>
@@ -163,9 +172,12 @@ namespace UPandaGF
         /// </summary>
         public static UPGameRootConfig FromJson(string json)
         {
-            if (string.IsNullOrEmpty(json)) return null;
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            // 缺少字段时保留类型默认值。旧根数据统一为当前结构，未知版本仍交给校验器拒绝。
             var result = new UPGameRootConfig();
             JsonUtility.FromJsonOverwrite(json, result);
+            if (result.schemaVersion == 1) result.schemaVersion = UPGameRootConfig.CurrentSchemaVersion;
+            if (result.logConfig == null) result.logConfig = new LogConfig();
             if (result.hotUpdate == null) result.hotUpdate = new HotUpdateSettings();
             if (result.localization == null) result.localization = new LocalizationSettings();
             return result;

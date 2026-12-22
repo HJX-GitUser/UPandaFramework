@@ -772,12 +772,6 @@ public class P1RootCompositionTests
 
     private IEnumerator ExerciseRoot(bool custom)
     {
-        string directory = Path.Combine(Application.streamingAssetsPath, "Data"); Directory.CreateDirectory(directory);
-        var original = new Dictionary<string, byte[]>();
-        foreach (string name in new[] { "GameRootConfig.json", "LogConfig.json" })
-        { string path = Path.Combine(directory, name); original[path] = File.Exists(path) ? File.ReadAllBytes(path) : null; }
-        File.WriteAllText(Path.Combine(directory, "GameRootConfig.json"), UPGameRootConfigFile.ToJson(new UPGameRootConfig()));
-        File.WriteAllText(Path.Combine(directory, "LogConfig.json"), JsonUtility.ToJson(new LogConfig()));
         var consumerObject = new GameObject("P1Consumer"); var consumer = consumerObject.AddComponent<P1TestConsumer>();
         var rootObject = new GameObject("P1Root");
         TestServiceInstaller installer = null;
@@ -851,7 +845,6 @@ public class P1RootCompositionTests
         {
             Object.DestroyImmediate(rootObject); Object.DestroyImmediate(consumerObject);
             Time.timeScale = previousScale; AudioListener.pause = previousAudio;
-            foreach (var pair in original) if (pair.Value == null) File.Delete(pair.Key); else File.WriteAllBytes(pair.Key, pair.Value);
         }
     }
 }

@@ -34,7 +34,7 @@
 
 ## 模块工具
 
-- 日志菜单提供编译宏、诊断、自检和 uGUI 面板生成。运行时日志控制台由 `UPandaLogConsole` 提供，`UPGameRootEditor` 根据 `EnableDebugModel` 自动创建/销毁场景节点。 [日志模块](../Runtime/Diagnostics/README.md) · [日志控制台](../Runtime/Composition/LogConsole/README.md)
+- 在 `UPGameRoot` Inspector 的“日志与调试”中编辑控制台开关和日志输出，保存场景时写入根配置。日志诊断窗口只在播放时调整内存中的设置。日志菜单还提供编译宏、诊断、自检和 uGUI 面板生成。[日志输出设置](../Runtime/Diagnostics/README.md#配置日志输出) · [日志控制台](../Runtime/Composition/LogConsole/README.md)
 - 事件系统有订阅调试窗口与自检。交互评分有流程校验器、Inspector、自检、日志复盘和演示生成。多宿主按实体的归属检查步骤 ID，复盘窗口同时查找持久化目录与旧日志。任务系统提供任务资产、UI 与 3D 演示安装器。 [事件工具](CustomInspector/EventCenterModule/) · [评分工具](CustomInspector/InteractiveTaskScoringSystem/) · [任务安装器](../Runtime/Game/TaskSystem/Demo/Editor/QuestDemoInstaller.cs) · [交互评分示例](../Samples~/Tasks/Editor/)
 - 导入 [Pooling 示例](../Samples~/README.md)后才有对象池场景生成器。交互评分的演示生成器来自 Tasks 示例。对象池、回放、描边、载具可从 `UPandaGF → Runtime` 下对应菜单生成示例。可新建场景或向当前场景追加内容。描边模块的菜单在 `UPandaGF → Runtime → OutLine`，另有描边材质修复工具。 [示例索引](../Samples~/README.md)
 - `EditorStu` 的控件备忘录和开发案例展示 IMGUI、SerializedObject、Undo、拖放、菜单和资产工作流。 [EditorStu](EditorStu/)

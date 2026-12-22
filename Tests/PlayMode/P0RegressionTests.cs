@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -15,25 +14,9 @@ namespace UPandaGF.Tests
 
 public class P0StartupRegressionTests
 {
-    private readonly Dictionary<string, byte[]> originalConfigs = new Dictionary<string, byte[]>();
-    [SetUp] public void ConfigureStartup()
+    [SetUp] public void RequireEditor()
     {
         if (!Application.isEditor) Assert.Ignore("P0 startup fixtures require Editor resource loading.");
-        string directory = Path.Combine(Application.streamingAssetsPath, "Data");
-        Directory.CreateDirectory(directory);
-        foreach (var name in new[] { "GameRootConfig.json", "LogConfig.json" })
-        {
-            string path = Path.Combine(directory, name);
-            originalConfigs[path] = File.Exists(path) ? File.ReadAllBytes(path) : null;
-        }
-        File.WriteAllText(Path.Combine(directory, "GameRootConfig.json"), UPGameRootConfigFile.ToJson(new UPGameRootConfig()));
-        File.WriteAllText(Path.Combine(directory, "LogConfig.json"), JsonUtility.ToJson(new LogConfig()));
-    }
-    [TearDown] public void RestoreStartup()
-    {
-        foreach (var pair in originalConfigs)
-            if (pair.Value == null) File.Delete(pair.Key); else File.WriteAllBytes(pair.Key, pair.Value);
-        originalConfigs.Clear();
     }
 
     private static IEnumerator Await(Task task)

@@ -7,7 +7,7 @@ namespace UPandaGF
 {
     /// <summary>
     /// 设置 JSON 的合并工具：保存时把已知字段覆盖到原始 JSON 上，保留未来版本/其它模块写入的未知字段。
-    /// <para>只做对象递归合并；数组按“已知值整体替换”。解析失败时退回 known JSON，绝不阻断保存。</para>
+    /// <para>Merge 保留原有容错行为。修改启动配置时用 MergeObjectOrThrow，禁止解析失败后只写入局部补丁。</para>
     /// <para>不依赖 Newtonsoft/System.Text.Json，适配 Unity 2021 的 JsonUtility 环境。</para>
     /// </summary>
     public static class SettingsJsonMerge
@@ -28,6 +28,14 @@ namespace UPandaGF
             {
                 return knownJson;
             }
+        }
+
+        /// <summary>合并两个完整的 JSON 对象并输出缩进文本。无效输入抛出 FormatException，调用方不得写回原文件。</summary>
+        public static string MergeObjectOrThrow(string originalJson, string knownJson)
+        {
+            JsonNode original = new JsonParser(originalJson).ParseObjectDocument();
+            JsonNode known = new JsonParser(knownJson).ParseObjectDocument();
+            return JsonWriter.Write(MergeNode(original, known), true);
         }
 
         private static JsonNode MergeNode(JsonNode original, JsonNode known)
@@ -122,8 +130,18 @@ namespace UPandaGF
         {
             private readonly string text;
             private int index;
+            private bool strict;
 
             public JsonParser(string text) { this.text = text ?? string.Empty; }
+
+            public JsonNode ParseObjectDocument()
+            {
+                strict = true;
+                JsonNode result = Parse();
+                if (result.Kind != JsonKind.Object || index != text.Length)
+                    throw new FormatException("配置必须是单个完整的 JSON 对象");
+                return result;
+            }
 
             public JsonNode Parse()
             {
@@ -157,6 +175,7 @@ namespace UPandaGF
                 {
                     SkipWhitespace();
                     string key = ParseString();
+                    if (strict && node.Properties.ContainsKey(key)) throw new FormatException("JSON 字段重复：" + key);
                     SkipWhitespace();
                     if (Peek() != ':') throw new FormatException("JSON 对象缺少冒号");
                     index++;
@@ -194,6 +213,7 @@ namespace UPandaGF
                 while (index < text.Length)
                 {
                     char c = text[index++];
+                    if (strict && c < 0x20) throw new FormatException("JSON 字符串含未转义的控制字符");
                     if (c == '"') return builder.ToString();
                     if (c != '\\') { builder.Append(c); continue; }
                     if (index >= text.Length) throw new FormatException("JSON 转义不完整");
@@ -230,7 +250,10 @@ namespace UPandaGF
                     else break;
                 }
                 if (index == start) throw new FormatException("JSON 数字无效");
-                return text.Substring(start, index - start);
+                string number = text.Substring(start, index - start);
+                if (strict && !System.Text.RegularExpressions.Regex.IsMatch(number, @"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$"))
+                    throw new FormatException("JSON 数字无效");
+                return number;
             }
 
             private void Expect(string literal)
@@ -255,14 +278,19 @@ namespace UPandaGF
 
         private static class JsonWriter
         {
-            public static string Write(JsonNode node)
+            public static string Write(JsonNode node, bool pretty = false)
             {
                 var builder = new StringBuilder();
-                WriteNode(builder, node);
+                WriteNode(builder, node, pretty, 0);
                 return builder.ToString();
             }
 
-            private static void WriteNode(StringBuilder builder, JsonNode node)
+            private static void Indent(StringBuilder builder, int depth)
+            {
+                builder.Append('\n').Append(' ', depth * 4);
+            }
+
+            private static void WriteNode(StringBuilder builder, JsonNode node, bool pretty, int depth)
             {
                 if (node == null) { builder.Append("null"); return; }
                 switch (node.Kind)
@@ -274,10 +302,12 @@ namespace UPandaGF
                         {
                             if (!first) builder.Append(',');
                             first = false;
+                            if (pretty) Indent(builder, depth + 1);
                             WriteString(builder, pair.Key);
-                            builder.Append(':');
-                            WriteNode(builder, pair.Value);
+                            builder.Append(pretty ? ": " : ":");
+                            WriteNode(builder, pair.Value, pretty, depth + 1);
                         }
+                        if (pretty && !first) Indent(builder, depth);
                         builder.Append('}');
                         break;
                     case JsonKind.Array:
@@ -285,8 +315,10 @@ namespace UPandaGF
                         for (int i = 0; i < node.Items.Count; i++)
                         {
                             if (i > 0) builder.Append(',');
-                            WriteNode(builder, node.Items[i]);
+                            if (pretty) Indent(builder, depth + 1);
+                            WriteNode(builder, node.Items[i], pretty, depth + 1);
                         }
+                        if (pretty && node.Items.Count > 0) Indent(builder, depth);
                         builder.Append(']');
                         break;
                     case JsonKind.String:

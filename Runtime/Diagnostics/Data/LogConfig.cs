@@ -4,8 +4,7 @@ using UnityEngine;
 namespace UPandaGF
 {
     /// <summary>
-    /// 日志系统配置（对应 StreamingAssets/Data/LogConfig.json，由 DebugerInit 读取后交给 PLogger.InitLog）。
-    ///
+    /// 根配置内嵌的日志输出设置。控制台显示由根节点单独控制。
     /// 2026-09 补充：openWarning / openError 分级开关、maxLogLength 单条截断；
     /// 并把 GetHashCode 与 Equals 对齐（原实现 Equals 比字段、GetHashCode 用引用哈希，
     /// 违反"相等对象哈希相同"的契约，放进 Dictionary/HashSet 会失效）。
@@ -13,7 +12,7 @@ namespace UPandaGF
     [Serializable]
     public class LogConfig
     {
-        [Header("日志总开关（false 时下面各级也一起静默）")]
+        [Header("普通日志和警告开关（错误和异常单独控制）")]
         public bool openLog = true;
         [Header("是否输出 Warning")]
         public bool openWarning = true;

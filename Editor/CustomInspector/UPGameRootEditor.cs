@@ -18,7 +18,7 @@ namespace UPandaGF.GFEditor
         private void OnEnable()
         {
             component = (UPGameRoot)target;
-            SyncAesConfigFromJson();
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) SyncAesConfigFromJson();
         }
 
         /// <summary>
@@ -87,7 +87,7 @@ namespace UPandaGF.GFEditor
             ShowArg("config.autoCreateEventSystem", "自动创建 EventSystem（关闭后需场景预置）");
 
             EditorGUILayout.Space(10);
-            SyncLogConsole();
+            DrawLogSettings();
             DrawConfigFileBar();
             serializedObject.ApplyModifiedProperties();
         }
@@ -102,7 +102,7 @@ namespace UPandaGF.GFEditor
             EditorGUILayout.LabelField($"{UPGameRootConfigFile.AssetPath}　{(exists ? "（已存在）" : "（尚未生成）")}", EditorStyles.miniLabel);
 
             EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(!exists))
+            using (new EditorGUI.DisabledScope(!exists || EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 if (GUILayout.Button("从 Json 读取")) LoadConfigFromJson();
             }
@@ -120,7 +120,7 @@ namespace UPandaGF.GFEditor
         /// <summary>从 Json 读回配置覆盖面板上的值（编辑器里把打包配置拉回面板的唯一入口）</summary>
         private void LoadConfigFromJson()
         {
-            if (EditorApplication.isPlaying)
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 Debug.LogWarning("[UPGameRootEditor] 运行中配置已冻结，请退出 Play 后再从 Json 读取。");
                 return;
@@ -134,12 +134,7 @@ namespace UPandaGF.GFEditor
                     return;
                 }
 
-                UPGameRootConfig loaded = UPGameRootConfigFile.FromJson(File.ReadAllText(path, Encoding.UTF8));
-                if (loaded == null)
-                {
-                    Debug.LogError($"[UPGameRootEditor] 配置解析失败：{UPGameRootConfigFile.AssetPath}");
-                    return;
-                }
+                UPGameRootConfig loaded = UPGameRootConfigPersistence.ParseRoot(File.ReadAllText(path, Encoding.UTF8));
 
                 Undo.RecordObject(component, "读取 GameRoot 配置");
                 component.SetConfig(loaded);
@@ -237,57 +232,52 @@ namespace UPandaGF.GFEditor
             return arg;
         }
 
-        /// <summary>按 EnableDebugModel 开关同步场景里的日志控制台（创建 / 销毁）。</summary>
-        private void SyncLogConsole()
+        private void DrawLogSettings()
         {
-            if (EditorApplication.isPlaying) return;   // 运行时不改场景
+            EditorGUILayout.LabelField("日志与调试", EditorStyles.boldLabel);
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                EditorGUILayout.HelpBox("启动配置已冻结。请退出 Play 后修改日志设置。", MessageType.Info);
+                return;
+            }
 
-            ShowArg("config.EnableDebugModel", "启动日志窗口");
-            if (component.Config.EnableDebugModel)
+            var enabled = ShowArg("config.EnableDebugModel", "启动日志窗口");
+            if (enabled != null && enabled.boolValue)
             {
                 if (component.logConsole == null)
                 {
-                    DebugerInit debugerInit = component.GetComponentInChildren<DebugerInit>(true);
-                    if (debugerInit == null)
+                    var console = component.GetComponentInChildren<UPandaLogConsole>(true);
+                    if (console == null)
                     {
-                        EditorGUILayout.HelpBox("找不到 DebugerInit 子物体，无法创建日志控制台", MessageType.Warning);
-                        return;
+                        var debugerInit = component.GetComponentInChildren<DebugerInit>(true);
+                        if (debugerInit == null)
+                            EditorGUILayout.HelpBox("找不到 DebugerInit 子物体，无法创建日志控制台", MessageType.Warning);
+                        else
+                        {
+                            CreateLogConsole(debugerInit.transform);
+                            console = debugerInit.GetComponentInChildren<UPandaLogConsole>(true);
+                        }
                     }
-
-                    CreateLogConsole(debugerInit.transform);
-                    component.logConsole = component.GetComponentInChildren<UPandaLogConsole>(true);
-                    EditorUtility.SetDirty(component);
+                    if (console != null)
+                    {
+                        Undo.RecordObject(component, "绑定日志控制台");
+                        component.logConsole = console;
+                        EditorUtility.SetDirty(component);
+                    }
                 }
-                EditorGUILayout.HelpBox("启动该选项后，运行时点击左上角 FPS 按钮可打开日志控制台；正式包建议关闭。", MessageType.Info);
+                EditorGUILayout.HelpBox("启动该选项后，运行时点击左上角 FPS 按钮可打开日志控制台。正式包建议关闭。", MessageType.Info);
             }
             else
             {
-                DestroyLogConsoleIfExists();
+                EditorGUILayout.HelpBox("关闭日志窗口会保留场景中的控制台、图标和引用。日志输出和文件写入由下方设置控制。", MessageType.Info);
             }
-        }
 
-        /// <summary>
-        /// 删除场景里的日志控制台。
-        /// <para>延后到本次 GUI 事件结束再销毁，并走 Undo，避免在 OnInspectorGUI 绘制期间直接销毁对象。</para>
-        /// </summary>
-        private void DestroyLogConsoleIfExists()
-        {
-            UPandaLogConsole console = component.logConsole;
-            if (console == null) return;
-
-            component.logConsole = null;
-            EditorUtility.SetDirty(component);
-
-            EditorApplication.delayCall += () =>
-            {
-                if (console != null)
-                    Undo.DestroyObjectImmediate(console.gameObject);
-            };
+            ShowArg("config.logConfig", "日志输出设置", true);
         }
 
         public void CreateLogConsole(Transform parent)
         {
-            if (parent.gameObject.GetComponentInChildren<UPandaLogConsole>() != null)
+            if (parent.gameObject.GetComponentInChildren<UPandaLogConsole>(true) != null)
             {
                 Debug.LogWarning("日志控制台已创建！");
                 return;

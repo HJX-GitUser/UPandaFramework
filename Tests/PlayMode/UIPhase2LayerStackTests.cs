@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
@@ -578,6 +578,98 @@ namespace UPandaGF.Tests
             ui.ClosePanel(typeof(Phase2MainPanel));
             Assert.IsNull(ui.GetPanel(typeof(Phase2MainPanel)));
             Assert.AreEqual(UIPanelState.Closed, open.Result.State);
+        }
+
+        [UnityTest]
+        public IEnumerator ClearingLegacyPanelFieldCannotInterruptModalClose()
+        {
+            var popup = ui.OpenAsync<Phase2PopupPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(popup);
+            Assert.AreSame(popup.Result.Panel, ui.panelDic["UI/Phase2Popup"]);
+            Assert.AreEqual(1, pause.Holds);
+            Assert.AreEqual(1, input.Contexts);
+
+            var original = ui.panelDic;
+            try
+            {
+                ui.panelDic = null;
+                ui.ClosePanel(typeof(Phase2PopupPanel));
+                Assert.AreEqual(UIPanelState.Closed, popup.Result.State);
+                Assert.AreEqual(0, pause.Holds);
+                Assert.AreEqual(0, input.Contexts);
+                Assert.AreEqual(0, ui.GetOpenPanels().Count);
+                Assert.AreSame(original, ui.panelDic);
+                Assert.AreEqual(0, ui.panelDic.Count);
+            }
+            finally
+            {
+                if (ui.panelDic == null) ui.panelDic = original;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OpenPanelsByPathTracksLifecycleAndIgnoresLegacyWrites()
+        {
+            const string path = "UI/Phase2Main";
+            var legacy = ui.panelDic;
+            IReadOnlyDictionary<string, BasePanel> view = ui.OpenPanelsByPath;
+            Assert.IsFalse(view is IDictionary<string, BasePanel>);
+            Assert.IsFalse(view is IDictionary);
+
+            var open = ui.OpenAsync<Phase2MainPanel>();
+            Assert.AreEqual(0, view.Count);
+            assets.Next().SetResult(prefab);
+            yield return Wait(open);
+            var panel = open.Result.Panel;
+            Assert.AreSame(panel, legacy[path]);
+            Assert.AreSame(panel, view[path]);
+            Assert.AreSame(view, ui.OpenPanelsByPath);
+
+            legacy.Clear();
+            legacy["UI/Fake"] = panel;
+            Assert.AreEqual(1, view.Count);
+            Assert.IsFalse(view.ContainsKey("UI/Fake"));
+            Assert.IsTrue(view.TryGetValue(path, out var found));
+            Assert.AreSame(panel, found);
+            Assert.AreSame(panel, ui.GetPanel<Phase2MainPanel>());
+            CollectionAssert.AreEqual(new[] { path }, view.Keys);
+            CollectionAssert.AreEqual(new BasePanel[] { panel }, view.Values);
+            CollectionAssert.AreEqual(new[] { new KeyValuePair<string, BasePanel>(path, panel) }, view);
+
+            ui.panelDic = new Dictionary<string, BasePanel>();
+            ui.ClosePanel(typeof(Phase2MainPanel));
+            Assert.AreEqual(0, view.Count);
+            Assert.IsFalse(view.TryGetValue(path, out var missing));
+            Assert.IsNull(missing);
+            Assert.IsNull(ui.GetPanel<Phase2MainPanel>());
+        }
+
+        [UnityTest]
+        public IEnumerator OpenPanelsByPathRemovesDestroyedResetAndShutdownPanels()
+        {
+            var view = ui.OpenPanelsByPath;
+            var first = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(first);
+            Assert.AreEqual(1, view.Count);
+            UnityEngine.Object.Destroy(first.Result.Panel.gameObject);
+            yield return null;
+            Assert.AreEqual(0, view.Count);
+
+            var second = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(second);
+            Assert.AreEqual(1, view.Count);
+            ui.ResetForHotUpdate();
+            Assert.AreEqual(0, view.Count);
+
+            var third = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(third);
+            Assert.AreEqual(1, view.Count);
+            ui.Shutdown();
+            Assert.AreEqual(0, view.Count);
         }
 
         [UnityTest]

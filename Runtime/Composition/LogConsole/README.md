@@ -13,7 +13,9 @@ console.Show();
 
 `UPGameRoot.logConsole` 为空且 `EnableDebugModel` 开启时，运行时会先查找根节点下已有的控制台，找不到才创建文本模式实例；正式包建议关闭 `EnableDebugModel`。日志/诊断模块 `UPandaGF.Diagnostics` 的 `Auto Referenced`（`autoReferenced: true`）默认开启；`UPandaLogConsole` 组件位于 `UPandaGF.Runtime`，预定义程序集可自动引用这两个程序集。自定义 asmdef 需按使用的类型添加对应引用。`FrameworkConventionValidator` 会校验 `UPandaGF.Diagnostics` 的开关。
 
-通过 UPM/Git URL 导入时，项目不一定已经定义 `OPEN_PLOG`，场景里也可能没有序列化控制台。编辑器同步不再依赖 `OPEN_PLOG`，并去掉了对只读包设置脚本执行顺序的操作；若场景仍缺少控制台，`DebugerInit` 会在 `EnableDebugModel` 开启且根节点就绪后自动创建文本模式实例。需要图标时，在 `UPGameRoot` Inspector 重新同步一次即可。
+`EnableDebugModel` 独立于编译宏 `OPEN_PLOG` 和 [日志输出设置](../../Diagnostics/README.md#输出开关)。编辑器关闭开关时会保留控制台、图标和引用。Player 启动时以随包根配置为准，修改文件后需重启。
+
+配置尚未确定、开关为 `false` 或根已关闭时，根下控制台与 `root.logConsole` 显式引用的实例都不会订阅、入队或显示。错误自动弹出、快捷键、`Show()`、`Toggle()`、设置和诊断入口均遵守该开关。独立控制台不受影响。只想取消自动弹窗时，可保留调试开关并关闭控制台的 `OpenOnError`。
 
 Inspector 使用 `UPandaLogConsoleEditor`：容量、行为、外观、运行状态和图标绑定均有中文标签/说明，并在 Play Mode 提供显示/隐藏、清空、打开显示设置/诊断的快捷按钮。
 

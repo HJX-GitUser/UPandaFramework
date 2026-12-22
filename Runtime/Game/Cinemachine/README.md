@@ -1,6 +1,6 @@
 # Cinemachine 集成
 
-框架包声明 `com.unity.cinemachine@2.10.3`，UPM 导入时自动安装；源码拷贝仅在需要该集成时手动安装同版本。
+完整 UPM 声明 `com.unity.cinemachine@2.10.3`。使用[本地分包](../../../Documentation~/MODULES.md)时，只有 `com.upanda.framework.cinemachine` 扩展会引入该依赖。源码拷贝仅在需要该集成时手动安装同版本。
 
 适配程序集的版本区间为 `[2.0.0,3.0.0)`。缺少包或使用 3.x 时该程序集不会启用。升级前请检查业务程序集、场景和预制体是否直接引用了 2.x 类型或绑定组件。
 

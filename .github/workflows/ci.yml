@@ -41,6 +41,8 @@ jobs:
         run: python3 Tools/ci/test_check_results.py
       - name: 验证包安装、重复依赖和目录边界
         run: python3 Tools/ci/test_package_install.py
+      - name: 验证核心包与独立扩展的程序集、资产和依赖
+        run: python3 -B Tools/ci/test_export_upm.py
 
   test:
     name: 测试 · ${{ matrix.install }} · ${{ matrix.unityVersion }} · ${{ matrix.testMode }}
@@ -55,10 +57,10 @@ jobs:
         testMode: [ editmode, playmode ]
         include:
           - testMode: editmode
-            minTests: 167
+            minTests: 186
             assembly: UPandaGF.Tests.EditMode
           - testMode: playmode
-            minTests: 446
+            minTests: 461
             assembly: UPandaGF.Tests
     steps:
       - name: 要求已配置宿主工程

@@ -207,6 +207,8 @@ namespace UPandaGF.AssetBundleBrowser.AssetBundleModel
         }
         internal void SetMessageFlag(MessageSystem.MessageFlag flag, bool on)
         {
+            if (m_BundleMessages.IsSet(flag) != on)
+                m_CachedHighMessage = null;
             m_BundleMessages.SetFlag(flag, on);
         }
         internal List<MessageSystem.Message> GetMessages()
@@ -611,7 +613,7 @@ namespace UPandaGF.AssetBundleBrowser.AssetBundleModel
 
     internal class BundleVariantDataInfo : BundleDataInfo
     {
-        protected List<AssetInfo> m_FolderIncludeAssets = new List<AssetInfo>();
+        protected readonly List<AssetInfo> m_FolderIncludeAssets = new List<AssetInfo>();
         internal BundleVariantDataInfo(string name, BundleFolderInfo parent) : base(name, parent)
         {
         }
@@ -629,8 +631,8 @@ namespace UPandaGF.AssetBundleBrowser.AssetBundleModel
         {
             m_FolderIncludeAssets.Clear();
             base.RefreshAssetList();
-            if(m_DependentAssets.Count > 0)
-                m_FolderIncludeAssets = new List<AssetInfo>(m_DependentAssets);
+            // 此时只有文件夹直接收录的资源，后续 GatherDependencies 还会追加普通依赖。
+            m_FolderIncludeAssets.AddRange(m_DependentAssets);
         }
         internal bool IsSceneVariant()
         {
@@ -669,59 +671,45 @@ namespace UPandaGF.AssetBundleBrowser.AssetBundleModel
             Model.MoveAssetToBundle(m_ConcreteAssets, forcedNewName, forcedNewVariant);
         }
 
+        private IEnumerable<string> GetVariantAssetNames()
+        {
+            // 文件夹只表示分配方式，实际内容还要包括单独指定的文件。
+            foreach (var asset in m_ConcreteAssets)
+            {
+                if (!asset.isFolder)
+                    yield return asset.displayName;
+            }
+            foreach (var asset in m_FolderIncludeAssets)
+                yield return asset.displayName;
+        }
+
         internal bool FindContentMismatch(BundleVariantDataInfo other)
         {
-            bool result = false;
-
-            if (m_FolderIncludeAssets.Count != 0 || other.m_FolderIncludeAssets.Count != 0)
+            // 沿用区分大小写的显示名，按出现次数逐一配对，避免同名文件被集合折叠。
+            var remaining = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var name in GetVariantAssetNames())
             {
-                var myUniqueAssets = new HashSet<string>();
-                var otherUniqueAssets = new HashSet<string>(other.m_FolderIncludeAssets.Select(x => x.displayName));
-
-                foreach (var asset in m_FolderIncludeAssets)
-                {
-                    if (!otherUniqueAssets.Remove(asset.displayName))
-                    {
-                        myUniqueAssets.Add(asset.displayName);
-                    }
-                }
-
-                if (myUniqueAssets.Count > 0)
-                {
-                    m_BundleMessages.SetFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
-                    result = true;
-                }
-                if (otherUniqueAssets.Count > 0)
-                {
-                    other.m_BundleMessages.SetFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
-                    result = true;
-                }
+                remaining.TryGetValue(name, out int count);
+                remaining[name] = count + 1;
             }
-            else //this doesn't cover the super weird case of including a folder and some explicit assets. TODO - fix that.
+
+            bool otherHasExtra = false;
+            foreach (var name in other.GetVariantAssetNames())
             {
-                var myUniqueAssets = new HashSet<string>();
-                var otherUniqueAssets = new HashSet<string>(other.m_ConcreteAssets.Select(x => x.displayName));
-
-                foreach (var asset in m_ConcreteAssets)
-                {
-                    if (!otherUniqueAssets.Remove(asset.displayName))
-                    {
-                        myUniqueAssets.Add(asset.displayName);
-                    }
-                }
-
-                if (myUniqueAssets.Count > 0)
-                {
-                    m_BundleMessages.SetFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
-                    result = true;
-                }
-                if (otherUniqueAssets.Count > 0)
-                {
-                    other.m_BundleMessages.SetFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
-                    result = true;
-                }
+                if (!remaining.TryGetValue(name, out int count))
+                    otherHasExtra = true;
+                else if (count == 1)
+                    remaining.Remove(name);
+                else
+                    remaining[name] = count - 1;
             }
-            return result;
+
+            // 基准变体可能已与其他变体比较过，整组校验开始时才清除旧标记。
+            if (remaining.Count > 0)
+                SetMessageFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
+            if (otherHasExtra)
+                other.SetMessageFlag(MessageSystem.MessageFlag.VariantBundleMismatch, true);
+            return remaining.Count > 0 || otherHasExtra;
         }
     }
 
@@ -965,23 +953,17 @@ namespace UPandaGF.AssetBundleBrowser.AssetBundleModel
         {
             m_validated = true;
             bool childMismatch = false;
-            if(m_Children.Count > 1)
+            BundleVariantDataInfo goldChild = null;
+            foreach (BundleVariantDataInfo child in m_Children.Values)
             {
-                BundleVariantDataInfo goldChild = null;
-                foreach(var c in m_Children)
-                {
-                    var child = c.Value as BundleVariantDataInfo;
-                    child.SetMessageFlag(MessageSystem.MessageFlag.VariantBundleMismatch, false);
-                    if (goldChild == null)
-                    {
-                        goldChild = child;
-                        continue;
-                    }
+                // 删除其他变体后只剩一个子项时，也要清理上次比较的警告。
+                child.SetMessageFlag(MessageSystem.MessageFlag.VariantBundleMismatch, false);
+                if (goldChild == null)
+                    goldChild = child;
+                else
                     childMismatch |= goldChild.FindContentMismatch(child);
-                }
             }
-            m_BundleMessages.SetFlag(MessageSystem.MessageFlag.VariantBundleMismatch, childMismatch);
-
+            SetMessageFlag(MessageSystem.MessageFlag.VariantBundleMismatch, childMismatch);
         }
 
         internal override BundleTreeItem CreateTreeView(int depth)

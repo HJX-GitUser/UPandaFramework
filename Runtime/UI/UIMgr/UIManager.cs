@@ -39,10 +39,62 @@ namespace UPandaGF
     public class UIManager : MonoBehaviour, IUIService
     {
         /// <summary>
-        /// 已打开面板的兼容视图。新代码请使用 <see cref="GetPanel{T}"/> 或诊断接口；
-        /// 该字典在后续版本会收口为只读。
+        /// 旧代码按路径读取面板的兼容字段。请勿写入或替换，按路径查询请使用 <see cref="OpenPanelsByPath"/>。
         /// </summary>
         public Dictionary<string, BasePanel> panelDic = new Dictionary<string, BasePanel>();
+        private Dictionary<string, BasePanel> legacyPanelMirror;
+
+        /// <summary>
+        /// 按 UILoadInfo.loadPath 查询已打开面板的实时只读视图。请在主线程读取，遍历期间不要开关面板。
+        /// 按层序遍历或需要在遍历中关闭面板时，请先调用 <see cref="GetOpenPanels"/> 获取句柄快照。
+        /// </summary>
+        public IReadOnlyDictionary<string, BasePanel> OpenPanelsByPath =>
+            openPanelsByPath ?? (openPanelsByPath = new OpenPanelView(panelRecords));
+
+        private OpenPanelView openPanelsByPath;
+
+        /// <summary>直接读取管理器记录，避免向调用方暴露可写字典或内部记录。</summary>
+        private sealed class OpenPanelView : IReadOnlyDictionary<string, BasePanel>
+        {
+            private readonly Dictionary<string, PanelRecord> records;
+
+            public OpenPanelView(Dictionary<string, PanelRecord> records) => this.records = records;
+
+            public int Count => records.Count;
+            public BasePanel this[string path] => records[path].panel;
+            public IEnumerable<string> Keys
+            {
+                get
+                {
+                    foreach (var path in records.Keys) yield return path;
+                }
+            }
+
+            public IEnumerable<BasePanel> Values
+            {
+                get
+                {
+                    foreach (var record in records.Values) yield return record.panel;
+                }
+            }
+
+            public bool ContainsKey(string path) => records.ContainsKey(path);
+
+            public bool TryGetValue(string path, out BasePanel panel)
+            {
+                bool found = records.TryGetValue(path, out PanelRecord record);
+                panel = found ? record.panel : null;
+                return found;
+            }
+
+            public IEnumerator<KeyValuePair<string, BasePanel>> GetEnumerator()
+            {
+                foreach (var pair in records)
+                    yield return new KeyValuePair<string, BasePanel>(pair.Key, pair.Value.panel);
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
 
         private sealed class PendingPanel
         {
@@ -991,7 +1043,7 @@ namespace UPandaGF
                     loadMilliseconds = (Time.realtimeSinceStartup - pending.startedAt) * 1000.0
                 };
                 panelRecords[path] = record;
-                panelDic[path] = panel;
+                SyncLegacyPanel(path);
                 pendingPanels.Remove(path);
 
                 // 从这里开始面板对象由记录和销毁回调接管，finally 不再重复 Destroy。
@@ -1247,17 +1299,41 @@ namespace UPandaGF
             CloseRecord(record);
         }
 
+        /// <summary>正常开关只同步一项。字段被替换时恢复原引用，条目数量异常时从管理器记录重建。</summary>
+        private void SyncLegacyPanel(string path = null)
+        {
+            if (legacyPanelMirror == null)
+            {
+                legacyPanelMirror = panelDic != null && ReferenceEquals(panelDic.Comparer, EqualityComparer<string>.Default)
+                    ? panelDic : new Dictionary<string, BasePanel>();
+            }
+            panelDic = legacyPanelMirror;
+            if (path != null)
+            {
+                if (panelRecords.TryGetValue(path, out PanelRecord record)) legacyPanelMirror[path] = record.panel;
+                else legacyPanelMirror.Remove(path);
+            }
+            if (legacyPanelMirror.Count == panelRecords.Count) return;
+            legacyPanelMirror.Clear();
+            foreach (var pair in panelRecords) legacyPanelMirror.Add(pair.Key, pair.Value.panel);
+        }
+
+        private void DetachRecord(PanelRecord record)
+        {
+            panelRecords.Remove(record.path);
+            SyncLegacyPanel(record.path);
+            record.DetachScope();
+            layers.Remove(record);
+            UIPanelModality.Release(record, log);
+        }
+
         private void CloseRecord(PanelRecord record)
         {
             if (record == null) return;
             if (record.state == PanelState.Closing || record.state == PanelState.Closed) return;
 
             record.state = PanelState.Closing;
-            panelRecords.Remove(record.path);
-            panelDic.Remove(record.path);
-            record.DetachScope();
-            layers.Remove(record);
-            UIPanelModality.Release(record, log);
+            DetachRecord(record);
 
             BasePanel panel = record.panel;
             if (panel == null)
@@ -1292,11 +1368,7 @@ namespace UPandaGF
         private void RemoveRecord(PanelRecord record)
         {
             if (record == null) return;
-            panelRecords.Remove(record.path);
-            panelDic.Remove(record.path);
-            record.DetachScope();
-            layers.Remove(record);
-            UIPanelModality.Release(record, log);
+            DetachRecord(record);
             record.state = PanelState.Closed;
             layers.RefreshBlocking(log);
         }
@@ -1309,11 +1381,7 @@ namespace UPandaGF
 
             // 外部销毁也走一次 OnClose，保证业务的关闭逻辑不会因绕开 ClosePanel 而丢失。
             record.state = PanelState.Closing;
-            panelRecords.Remove(path);
-            panelDic.Remove(path);
-            record.DetachScope();
-            layers.Remove(record);
-            UIPanelModality.Release(record, log);
+            DetachRecord(record);
             try { panel.OnClose(); }
             catch (Exception e) { log.LogException(e); }
             try { panel.DisposeEventScopes(); }
@@ -1413,7 +1481,7 @@ namespace UPandaGF
 
             List<PanelRecord> records = new List<PanelRecord>(panelRecords.Values);
             panelRecords.Clear();
-            panelDic.Clear();
+            SyncLegacyPanel();
             layers.Clear();
             registry.Clear();
 

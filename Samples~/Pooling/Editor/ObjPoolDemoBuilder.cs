@@ -1,4 +1,4 @@
-//
+﻿//
 //  ObjPoolDemoBuilder.cs
 //  路径：Assets/Samples/UPandaFramework/<version>/Pooling/Editor/
 //
@@ -19,7 +19,7 @@
 //                       LoadAsync=true / loadMethod=Resources / obj1Path="Obj1" / obj2Path="Obj2" / prewarmCount=10
 //                       （演示 UI 走 OnGUI：创建 Obj1 / 创建 Obj2 / 回收所有 + 池内空闲数量）
 //    UPGameRoot         pos(0,0,0)     框架启动根节点，子物体：
-//      ├ DebugerInit        showFPS=true + LogConfig 全套开关
+//      ├ DebugerInit        showFPS=true，日志输出由根配置控制
 //      ├ Downloader         maxConcurrentDownloads=1 / defaultTimeout=30 / defaultRetryCount=0 / retryDelay=1 / enableResume=false
 //      ├ AssetsLoader       AssetAESConfig（与 UPGameRoot 上的保持同一份）
 //      ├ BinaryDataMgrInit  savePath="Data/BinaryData" / extension=".binary"
@@ -225,6 +225,7 @@ namespace UPandaGF.GFEditor
             gameRoot.Config.LoadAssetPath = "AssetBundles/StandaloneWindows64/";
             gameRoot.Config.remoteURL = "http://127.0.0.1:80/";
             gameRoot.Config.EnableDebugModel = false;
+            gameRoot.Config.logConfig = new LogConfig();                     // 原型使用默认日志设置
 
             // AES 配置：UPGameRoot 与 AssetsLoader 各有一份，运行时 Root 会覆盖 Loader 那份，
             // 所以这里统一写成同一份（原型两处不一致：enable 0 / 1）
@@ -252,26 +253,12 @@ namespace UPandaGF.GFEditor
             };
         }
 
-        /// <summary>日志系统：showFPS + LogConfig（数值取自原型）</summary>
+        /// <summary>在编辑器中显示帧率。</summary>
         private static void CreateDebugerInit(Transform parent)
         {
             DebugerInit debugerInit = GetOrCreateComponent<DebugerInit>(parent, "DebugerInit");
 
             debugerInit.showFPS = true;
-            debugerInit.logConfig = new LogConfig
-            {
-                openLog = true,
-                openWarning = true,
-                openError = true,
-                addHeadFix = true,
-                logHeadFix = "###",
-                openTime = true,
-                showThreadID = true,
-                maxLogLength = 0,
-                logSave = false,
-                saveOverwrite = false,
-                logFileSavePath = "Output Log/"
-            };
         }
 
         private static void CreateDownloader(Transform parent)

@@ -93,7 +93,7 @@ Unity 的 asmdef 引用不要依赖“传递引用”；**直接使用哪个模�
 
 ### Q1.6 框架依赖哪些 Unity 包？
 
-`package.json` 声明 TextMeshPro、Input System、Cinemachine 等依赖。UPM 安装会自动解析这些包；若项目是源码拷贝而不是 UPM，需自行确认/安装对应包。UPM 声明 Cinemachine `2.10.3`，兼容 Unity 2021.3。源码模式可省略该包，只有 2.x 会启用适配器。
+完整 Git UPM 会自动解析 TextMeshPro、Input System 和 Cinemachine `2.10.3`。如需避免安装 Cinemachine，可使用[本地分包](MODULES.md)并省略相机扩展。源码模式自行安装所需依赖，只有 2.x 会启用适配器。
 
 ---
 
@@ -543,6 +543,8 @@ services.Input.Unbind("Jump", InputContexts.Gameplay);
 - 错误/异常方法始终编译，但仍受配置过滤。
 - 需要“未定义 OPEN_PLOG 也可观测”的日志用注入的 `services.Log`，它走非 Conditional 的 `PLogger.Write`。
 - 日志控制台订阅 Unity 日志回调，能看到其他组件的 Unity 日志。
+- 在 `UPGameRoot → 日志与调试 → 日志输出设置` 修改并保存场景。运行时读取根配置中的 `logConfig`，缺少字段使用默认值。诊断窗口的修改只影响本次播放。[日志配置说明](../Runtime/Diagnostics/README.md#配置日志输出)
+- 关闭游戏内控制台请将根配置顶层的 `EnableDebugModel` 设为 `false`，桌面包修改随包文件后须重启。只关闭错误自动弹出时请改 `OpenOnError`。另行挂载的独立控制台与 uGUI 日志面板需单独管理。
 
 [日志文档](../Runtime/Diagnostics/README.md)
 
@@ -573,7 +575,7 @@ Unity Test Runner 选择 EditMode/PlayMode；完整测试适合隔离宿主，�
 
 ### Q8.2 当前测试基线是多少？
 
-以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 167、446 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
+以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 186、461 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
 
 ### Q8.3 构建 Player 前必须做什么？
 

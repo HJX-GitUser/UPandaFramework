@@ -130,13 +130,12 @@ public static class StreamingAssetsLoader
     {
         string fullPath = CombineRelativePath(relativePath);
         string text = null;
-        if (Application.platform == RuntimePlatform.Android ||
-            Application.platform == RuntimePlatform.WebGLPlayer)
+        if (!CanSyncCheckFile)
         {
             using (UnityWebRequest request = UnityWebRequest.Get(fullPath))
             {
-                request.SendWebRequest();
-                yield return request;
+                // APK 内文件和 WebGL URL 不能用 File.Exists 判断，等待实际请求完成。
+                yield return request.SendWebRequest();
                 if (IsRequestSuccess(request))
                 {
                     text = request.downloadHandler.text;

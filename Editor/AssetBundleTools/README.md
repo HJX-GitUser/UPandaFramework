@@ -9,6 +9,8 @@
 | Inspect | 检查磁盘上的包和其中的资源。 |
 | UpLoadAB | 复制到本地部署目录，或通过 FTP、HTTP 工具上传。 |
 
+Configure 校验同一包的各个 Variant 时，会合并单独指定的文件和通过文件夹收录的文件，忽略文件夹本身及普通依赖。资源名去除路径和扩展名后区分大小写，同名文件按数量逐个配对。例如 `ui.low` 通过文件夹收录 `icon.png`，`ui.high` 单独指定 `icon.png`，两者可以匹配。如果 `ui.high` 还单独指定了 `label.prefab`，变体组和 `ui.high` 都会提示内容不一致。 [变体校验](AssetEditor/AssetBundleModel/ABModelBundleInfo.cs)
+
 ## 生成一套可用资源
 
 1. 在 Configure 中分配包名。首个业务场景若通过 AB 加载，确认它也在对应包内，并记录 `Assets/.../Scene.unity` 完整路径。

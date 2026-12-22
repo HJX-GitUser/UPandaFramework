@@ -40,7 +40,7 @@ namespace UPandaGF
     public class UPGameRoot : EagerMonoSingletonBase<UPGameRoot>
     {
         #region Component
-        private DebugerInit debugerInit;//日志系统
+        private DebugerInit debugerInit;//帧率及控制台入口
         private Downloader downloader;//下载器
         private AssetsLoader sourcesLoadMgr;//资源加载组件
         private BinaryDataMgrInit binaryDataMgr;//数据管理
@@ -87,6 +87,7 @@ namespace UPandaGF
             if (config == null) config = new UPGameRootConfig();
             if (config.hotUpdate == null) config.hotUpdate = new HotUpdateSettings();
             if (config.localization == null) config.localization = new LocalizationSettings();
+            if (config.logConfig == null) config.logConfig = new LogConfig();
             if (config.AssetAESConfig == null)
                 config.AssetAESConfig = new AssetBundleClassificationWindowConfig { enable = false };
             if (string.IsNullOrEmpty(config.LoadAssetPath))
@@ -98,6 +99,31 @@ namespace UPandaGF
         #endregion
 
         public UPandaLogConsole logConsole;
+
+        /// <summary>配置就绪前保持关闭，防止场景预挂的控制台在异步读取期间抢先响应错误。</summary>
+        internal bool DebugConsoleAllowed { get; private set; }
+
+        private void ApplyDebugConsolePolicy(bool allowed)
+        {
+            DebugConsoleAllowed = allowed;
+            // 同时覆盖显式引用（可能在根节点外）和场景内所有归属本根的控制台。
+            if (logConsole != null) logConsole.SetDebugAllowed(allowed);
+            if (this == null) return;
+            foreach (var console in GetComponentsInChildren<UPandaLogConsole>(true))
+            {
+                if (console == logConsole || console.GetComponentInParent<UPGameRoot>(true) != this) continue;
+                console.SetDebugAllowed(allowed);
+                if (logConsole == null) logConsole = console;
+            }
+            if (!allowed || logConsole != null) return;
+
+            // URL/UPM 导入的场景可能没有预制控制台，保留纯文本回退。
+            var consoleObject = new GameObject("LogConsole");
+            consoleObject.transform.SetParent(debugerInit.transform, false);
+            logConsole = consoleObject.AddComponent<UPandaLogConsole>();
+            logConsole.Initialize();
+            Debug.LogWarning("[UPandaLogConsole] 场景缺少日志控制台，已自动创建文本模式实例；如需图标，请在 UPGameRoot Inspector 重新同步。");
+        }
 
         private ABSourcesRelated sourceRef = null;
         public ABSourcesRelated SourceRef { get => sourceRef; }
@@ -165,6 +191,7 @@ namespace UPandaGF
                 return Task.FromException(new InvalidOperationException("根节点已关闭，请创建新根节点后再启动。"));
             if (lifecycle == null)
             {
+                ApplyDebugConsolePolicy(false);
                 lifecycle = new StartupLifecycle();
                 lifecycle.Add("Configuration", async ct => {
                     // 编辑器里始终以面板为准（Json 只是打包运行时的载体，想套用就点面板上的「从 Json 读取」）；
@@ -174,11 +201,14 @@ namespace UPandaGF
                     ct.ThrowIfCancellationRequested();
                     string target = Application.isEditor ? null : BundleTargetFor(Application.platform);
                     runtimeConfig = UPGameRootConfigFile.SnapshotAndValidate(config, Application.isEditor, target);
+                    ApplyDebugConsolePolicy(runtimeConfig.EnableDebugModel);
                     if (Application.isEditor)
                         PLogger.Log($"[UPGameRoot] 编辑器模式：使用面板配置（加载方式={config.method}，热更={config.enableAssetUpdate}，URL={config.remoteURL}）");
                 });
-                lifecycle.Add("Logging", async ct => {
-                    await PublicMono.Instance.RunCoroutine(debugerInit.Init(), cancellationToken: ct);
+                lifecycle.Add("Logging", ct => {
+                    // 诊断窗口可以调整当前日志输出，不能共享启动快照的引用。
+                    PLogger.InitLog(new LogConfig(runtimeConfig.logConfig));
+                    return Task.CompletedTask;
                 });
                 lifecycle.Add("Data", async ct => { await binaryDataMgr.InitAsync(ct); });
                 lifecycle.Add("ContentUpdate", async ct => {
@@ -258,6 +288,7 @@ namespace UPandaGF
         public Task ShutdownAsync()
         {
             IsInited = false;
+            ApplyDebugConsolePolicy(false);
             SceneManager.sceneLoaded -= OnSceneLoaded;
             Application.lowMemory -= OnApplicationLowMemory;
             contentUpdate?.Cancel();

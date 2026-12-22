@@ -59,6 +59,8 @@ namespace UPandaGF
         private readonly object queueGate = new object();
         private readonly List<QueuedLog> drainBuffer = new List<QueuedLog>();
         private LogConsoleStore store;
+        // 独立控制台默认可用；根节点管理的控制台要等启动配置冻结后才允许接收日志。
+        private volatile bool debugAllowed = true;
         private bool subscribed;
         private bool initialized;
         private bool visible;
@@ -154,8 +156,38 @@ namespace UPandaGF
 
         private void OnEnable()
         {
+            ApplyParentPolicy();
+            if (!debugAllowed) return;
             EnsureStore();
             Subscribe();
+        }
+
+        private void OnTransformParentChanged()
+        {
+            if (Application.isPlaying) ApplyParentPolicy();
+        }
+
+        private void ApplyParentPolicy()
+        {
+            // 动态创建、后挂到根下以及重新启用的实例也要遵守同一策略，不能通过 Instance 创建新根。
+            var root = GetComponentInParent<UPGameRoot>(true);
+            if (root != null) SetDebugAllowed(root.DebugConsoleAllowed);
+        }
+
+        /// <summary>主线程下发根节点的调试开关，保留组件自己的 enabled 和显示偏好。</summary>
+        internal void SetDebugAllowed(bool allowed)
+        {
+            if (debugAllowed == allowed) return;
+            debugAllowed = allowed;
+            if (allowed)
+            {
+                Subscribe();
+                return;
+            }
+
+            visible = false;
+            Unsubscribe();
+            Clear();
         }
 
         private void OnDisable()
@@ -172,6 +204,7 @@ namespace UPandaGF
         /// <summary>幂等初始化；外部可在创建后立即调用，也可以等待 OnEnable。</summary>
         public void Initialize()
         {
+            if (!debugAllowed) return;
             EnsureStore();
             LoadPreferences();
             initialized = true;
@@ -194,7 +227,7 @@ namespace UPandaGF
 
         private void Subscribe()
         {
-            if (subscribed || !isActiveAndEnabled || !Application.isPlaying) return;
+            if (!debugAllowed || subscribed || !isActiveAndEnabled || !Application.isPlaying) return;
             Application.logMessageReceivedThreaded += OnUnityLog;
             SceneManager.sceneLoaded += OnSceneLoaded;
             subscribed = true;
@@ -229,11 +262,14 @@ namespace UPandaGF
         /// <summary>线程安全地追加一条日志。</summary>
         public void Capture(string message, string stackTrace, LogConsoleLevel level)
         {
+            if (!debugAllowed) return;
             message = Trim(message);
             stackTrace = Trim(stackTrace);
             long size = 96L + 2L * (message.Length + stackTrace.Length);
             lock (queueGate)
             {
+                // 退订前已进入回调的工作线程可能在 Clear 之后才拿到锁。
+                if (!debugAllowed) return;
                 if (queue.Count >= maxQueuedEntries || (maxQueuedBytes > 0 && queuedBytes + size > maxQueuedBytes))
                 {
                     dropped++;
@@ -266,7 +302,7 @@ namespace UPandaGF
 
         private void Update()
         {
-            if (!initialized) return;
+            if (!debugAllowed || !initialized) return;
             UpdateMetrics();
             if (!pauseCapture) ProcessPending(maxDrainPerFrame);
             if (toggleKey != KeyCode.None && inputBackend.Down(toggleKey)) Toggle();
@@ -289,6 +325,7 @@ namespace UPandaGF
         /// </summary>
         public int ProcessPending(int budget = -1)
         {
+            if (!debugAllowed) return 0;
             if (store == null) EnsureStore();
             int limit = budget < 0 ? maxDrainPerFrame : Math.Max(0, budget);
             if (limit <= 0) return 0;
@@ -331,7 +368,7 @@ namespace UPandaGF
 
         public void Show()
         {
-            EnsureStore();
+            if (!debugAllowed) return;
             Initialize();
             page = ConsolePage.Logs;
             visible = true;

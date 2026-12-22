@@ -15,7 +15,7 @@ namespace UPandaGF.EditorTools
     /// 覆盖 2026-09 修复的每一项：cfg 默认实例、24 小时制时间、null 安全、LogFormat 顺序、
     /// 级别开关、长度截断、富文本剥离、LogConfig 的 Equals/GetHashCode 契约、LogException。
     ///
-    /// 注意：未定义 OPEN_PLOG 时所有 PLogger 调用已被编译期剔除，链路断言会自动跳过（只留配置类断言）。
+    /// 注意：未定义 OPEN_PLOG 时普通日志和警告被剔除，依赖这些输出的链路自检会跳过。
     /// </summary>
     public static class PLoggerSelfCheck
     {
@@ -59,7 +59,7 @@ namespace UPandaGF.EditorTools
 
                 // ---------- 链路断言（需要 OPEN_PLOG） ----------
 #if !OPEN_PLOG
-                skips.Add("当前未定义 OPEN_PLOG：所有 PLogger 调用已在编译期被剔除，跳过链路断言（菜单 UPandaGF/日志系统/启动日志 可启用）");
+                skips.Add("当前未定义 OPEN_PLOG，跳过依赖普通日志的链路断言。配置、错误和注入日志仍可用。");
 #else
                 // 1) 链路 + 前缀 + 时间(HH) + 线程号
                 captured.Clear();

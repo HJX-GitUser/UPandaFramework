@@ -17,7 +17,7 @@ namespace UPandaGF
     /// 宏开关：菜单 UPandaGF -> 日志系统 -> 启动日志 / 剔除日志（对 Standalone/iOS/Android/WebGL 四个平台组生效）。
     ///
     /// 运行时开关：<see cref="cfg"/> 里的 openLog / openWarning / openError / maxLogLength 等字段，
-    /// 配置来自 StreamingAssets/Data/LogConfig.json（由 DebugerInit 读取后调用 InitLog 覆盖）。
+    /// 根节点启动时从 GameRootConfig 的 logConfig 创建运行副本。
     ///
     /// 注意：事件参数是 object，值类型会装箱；高频路径请先判断再拼字符串，或改用日志控制台观察。
     /// </summary>
@@ -26,11 +26,11 @@ namespace UPandaGF
         /// <summary>
         /// 运行配置。**默认给一个实例**，保证"配置没加载 / 加载失败"时不会让整个日志系统静默失效
         /// （原实现 cfg 为 null 时所有 API 直接 return 且没有任何提示 —— 出包后"一条日志都没有"多半源于此）。
-        /// 由 DebugerInit 成功读到 LogConfig.json 后通过 <see cref="InitLog"/> 覆盖。
+        /// 由根节点通过 <see cref="InitLog"/> 覆盖。
         /// </summary>
         public static LogConfig cfg = new LogConfig();
 
-        /// <summary>是否已由外部（DebugerInit）成功加载过配置。未定义 OPEN_PLOG 时恒为 false（此时日志调用本身已被剔除）</summary>
+        /// <summary>是否已应用日志配置。未定义 OPEN_PLOG 时仍需配置错误输出和格式。</summary>
         public static bool IsInitialized { get; private set; }
 
         private const string NullText = "null";
@@ -41,12 +41,24 @@ namespace UPandaGF
 
         #region 初始化
 
-        [Conditional("OPEN_PLOG")]
+#if OPEN_PLOG
+        private static PLogHelper fileHelper;
+#endif
+
+        /// <summary>所有构建都应用过滤和格式设置。普通日志、警告和文件模块仍由 OPEN_PLOG 控制。</summary>
         public static void InitLog(LogConfig _cfg = null)
         {
             cfg = _cfg == null ? new LogConfig() : _cfg;
             IsInitialized = true;
 
+#if OPEN_PLOG
+            // 重建根节点时停止上一次创建的常驻写入器，避免重复订阅或继续写入旧路径。
+            if (fileHelper != null)
+            {
+                fileHelper.StopSafely();
+                UnityEngine.Object.Destroy(fileHelper.gameObject);
+                fileHelper = null;
+            }
             Log("日志系统初始化...");
             if (!cfg.logSave) return;
 
@@ -58,13 +70,14 @@ namespace UPandaGF
             {
                 GameObject logObj = new GameObject("LogHelper");
                 GameObject.DontDestroyOnLoad(logObj);
-                PLogHelper unityLogHelper = logObj.AddComponent<PLogHelper>();
-                unityLogHelper.InitLogFileModule(cfg.logFileSavePath, cfg.LogFileName);
+                fileHelper = logObj.AddComponent<PLogHelper>();
+                fileHelper.InitLogFileModule(cfg.logFileSavePath, cfg.LogFileName);
             }
             catch (Exception e)
             {
                 UnityEngine.Debug.LogError($"[PLogger] 日志文件模块初始化失败，已跳过文件落盘：{e}");
             }
+#endif
         }
 
         #endregion

@@ -1,14 +1,37 @@
 # 日志与运行诊断
 
-本模块提供日志格式化、可选文件输出和两套运行时面板。入口是 `PLogger`，根节点启动时由 `DebugerInit` 读取 `StreamingAssets/Data/LogConfig.json`。 [PLogger.cs](PLogger.cs) · [DebugerInit.cs](../Composition/DebugerInit.cs)
+本模块提供日志格式化、可选文件输出和两套运行时面板。日志设置统一保存在 `Assets/StreamingAssets/Data/GameRootConfig.json` 的 `logConfig` 中。[PLogger.cs](PLogger.cs) · [根节点](../Composition/GameRoot/UPGameRoot.cs) · [根配置](../Assets/UPGameRootConfig.cs)
+
+## 配置日志输出
+
+在 `UPGameRoot` Inspector 的 **日志与调试** 中修改 **日志输出设置**，保存启动场景。框架会把设置连同资源加载方式、输入等字段一起写入根配置。`EnableDebugModel` 单独控制游戏内日志窗口。`DebugerInit` 只负责显示帧率和控制台入口。
+
+启动时只使用根配置中的日志设置。缺少 `logConfig` 或其中部分字段时，使用对应的默认值。读取 v1 或未标明版本的根 JSON 后，框架在内存中统一为 v2。既有工程如需保留以前单独维护的自定义值，请将它们填入根面板并保存场景。
+
+以下是 v2 根配置的**局部示例**，请保留原有资源模式、输入和热更等字段。关闭控制台后仍能输出错误。
+
+```json
+{
+    "schemaVersion": 2,
+    "EnableDebugModel": false,
+    "logConfig": {
+        "openLog": false,
+        "openWarning": false,
+        "openError": true,
+        "logSave": false
+    }
+}
+```
+
+Editor Play 使用根面板。Player 在启动时优先读取随包根文件，桌面包修改 `<程序名>_Data/StreamingAssets/Data/GameRootConfig.json` 后需要重启。日志诊断窗口仅在播放时临时调整 `PLogger.cfg`，不会改写启动快照或保存配置。
 
 ## 输出开关
 
 | 开关 | 行为 |
 | --- | --- |
 | `OPEN_PLOG` | 控制普通日志、颜色日志、警告和文件模块初始化调用的编译。菜单在 `UPandaGF → 日志系统` 下。各构建目标的宏需要单独核对。 |
-| `openLog` | PLogger 的运行时总开关。 |
-| `openWarning` / `openError` | 控制警告与错误、异常的输出。错误与异常方法始终编译，运行时仍受配置过滤。 |
+| `openLog` | 控制普通日志和警告。 |
+| `openWarning` / `openError` | 前者额外控制警告。错误与异常始终编译，只受 `openError` 过滤，不依赖 `openLog`。 |
 | `addHeadFix`、`logHeadFix`、`openTime`、`showThreadID` | 控制格式化。 |
 | `maxLogLength` | 大于零时截断 PLogger 格式化的消息，零表示不限。 |
 | `logSave`、`saveOverwrite`、`logFileSavePath` | 启用文件写入、选择固定或带时间戳的文件名、指定文件输出目录。 |
@@ -40,7 +63,7 @@ services.Log.LogException(exception);
 
 启用当前目标的 `OPEN_PLOG` 和 `logSave` 后，`PLogger` 将 `logFileSavePath` 原样交给 `PLogHelper`。当前默认值 `Output Log/` 由 `Path.GetFullPath` 相对进程工作目录解析。诊断页展示的 `PLogHelper.LogFilePath` 是实际位置，按 `LogConfig.LogFileSavePath` 推导的目录可能不同。移动端还需确认目录可写。`PLogHelper` 用有界队列接收线程日志，常规平台由后台线程写入，WebGL 使用每帧处理预算。停止时会尝试退订、排空并关闭文件。 [PLogger.cs](PLogger.cs) · [PLogHelper.cs](PLogHelper.cs) · [平台存储](../Assets/AssetsMgr/README.md)
 
-文件输出辅助对象独立常驻。需要重建根节点或手动重新调用 `InitLog` 的项目，要考虑旧文件输出对象的生命周期。多次初始化可创建多个文件监听者。
+文件输出辅助对象独立常驻。再次调用 `PLogger.InitLog` 会停止并释放上次由它创建的文件监听者，再按当前设置决定是否启动文件输出。
 
 ## 运行时面板
 
@@ -49,7 +72,7 @@ services.Log.LogException(exception);
 | 日志控制台 | 在 `UPGameRoot` Inspector 打开“启动日志窗口”，保存场景后自动创建 `logConsole`；运行时点 FPS 按钮或调用 `root.logConsole.Show()`（先确认根实例和控制台均已就绪）。 | 直接捕获 Unity 日志，有独立队列、日志保留预算与框架诊断页。 |
 | uGUI 日志面板 | 使用 `UPandaGF → 日志系统 → UGUI日志面板创建器` 生成预制体，按面板需要设置日志文件路径。 | 可跟读日志文件并展示、过滤、导出。大量积压会在一次更新中取走队列并重建文本，适合调试。 |
 
-`EnableDebugModel` 和 `showFPS` 控制显示。`UPGameRoot.Config` 仍返回防御性副本（每次访问都会复制，适合诊断/低频读取）；`DebugerInit` 只在初始化时取一次 `EnableDebugModel`，更新/绘制路径不再触发配置 JSON 往返。运行中切换该开关需要重新进入播放。uGUI 面板的快捷键和错误自动弹出依赖管理器保持激活。默认 `ctrlRequired = true`，快捷键为 `Ctrl + F12`，使用旧输入接口，仅启用新 Input System 时需另行接入。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
+`EnableDebugModel` 管理根节点下的控制台和 `root.logConsole` 显式引用的实例。关闭后停止日志订阅，禁止错误自动弹出、快捷键和手动打开。`showFPS` 可在编辑器单独显示帧率文字。独立挂载的控制台和 uGUI 面板各自管理显示。uGUI 面板默认快捷键为 `Ctrl + F12`，使用旧输入接口，仅启用新 Input System 时需另行接入。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
 
 ## 诊断和验证
 

@@ -2,11 +2,11 @@
 
 Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行时提供场景、资源、热更、UI、音频、存档、输入、HTTP、对象池、日志、系统设置、本地多语言和帧调度，`Runtime/Game` 提供可选玩法组件，`Editor` 提供打包与内容工具。以源码方式导入时，请一并保留 `.meta`，以便 Unity 恢复脚本、场景、预制体和材质引用。
 
-**0.9.8**　新增[帧性能采样](Runtime/Diagnostics/README.md)、[组合键和虚拟摇杆](Runtime/Core/Input/README.md)，完善[任务发奖重试](Runtime/Game/TaskSystem/README.md)和[交互评分宿主隔离](Runtime/Game/InteractiveTaskScoringSystem/ReadMe.md)。升级前请备份任务存档，并检查旧演示任务副本和评分实体绑定。
+**0.9.9**　新增[核心包与五个可选扩展](Documentation~/MODULES.md)和[按路径只读查询面板](Runtime/UI/UIMgr/README.md)的接口，修复 [AssetBundle 变体](Editor/AssetBundleTools/README.md)混用文件夹与单个资源时的误报和漏报。现有完整安装可直接升级。
 
 **开发工具**　在 Unity 打开 `UPandaGF → 框架 → 运行总览`，播放时查看启动步骤、资源引用、场景作用域、计时器和面板池。独立 UI 场景也可以直接查看。参见[脚本模板与运行总览](Editor/README.md)和[面板池回收](Runtime/UI/UIMgr/README.md#面板池与诊断)。
 
-安装方式二选一：
+安装方式请任选一种。
 
 - **UPM（推荐）**：Package Manager → Add package from git URL，按所在网络环境二选一填写：
   - Gitee：`https://gitee.com/he-jinxian/upanda-framework.git#master`
@@ -14,22 +14,23 @@ Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行�
 
   两个地址指向同一份代码，分支名取各自默认分支（Gitee 为 `master`，GitHub 为 `main`），也可把后缀换成具体 tag 固定版本。需要宿主已安装 Git，并确认 TextMeshPro、Input System 与 Cinemachine 依赖可解析；UPM 安装时 `com.unity.cinemachine@2.10.3` 会自动安装。
 - **源码拷贝**：把整个 `upanda-framework` 目录（含 `.meta`）复制到 `Assets/upanda-framework`。
+- **本地分包**　从框架仓库[导出独立 UPM 包](Documentation~/MODULES.md)，先装核心，再按需选装玩法、任务、评分、回放和 Cinemachine。仅核心不引入 Cinemachine。
 
-同一个项目只保留一种安装方式。UPM 项目需要运行包内测试时，在宿主 `Packages/manifest.json` 的顶层 `testables` 数组中加入 `com.upanda.framework`，保留已有条目。设置面板菜单会定位包内资源。源码项目可用该菜单在当前框架目录重新生成。详见[两种安装方式的验证](Tools/ci/README.md#验证两种安装方式)。
+同一个项目只保留一种安装方式。完整 UPM 项目需要运行包内测试时，在宿主 `Packages/manifest.json` 的顶层 `testables` 数组中加入 `com.upanda.framework`，保留已有条目。设置面板菜单会定位包内资源。源码项目可用该菜单在当前框架目录重新生成。详见[两种安装方式的验证](Tools/ci/README.md#验证两种安装方式)。
 
 最低版本为 **Unity 2021.3 LTS**。框架使用 Unity 2021.3.45f2c1 与 2022.3.53f1c1 做本地验证。输入后端、安装方式和平台覆盖范围见[测试说明](Tests/README.md)。
 
-[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.8 升级检查](Documentation~/MIGRATION-0.9.md)
+[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.9 升级检查](Documentation~/MIGRATION-0.9.md)
 
 > 历史验证报告保存在框架仓库外，随包提供[测试说明和验证范围](Tests/README.md)。
 
 ## 集成到 Unity 项目
 1. 导入框架目录及 `.meta`，在 Package Manager 确认 uGUI、TextMeshPro、Input System 可用。源码安装时仅在使用虚拟相机集成时需要 Cinemachine 2.x。运行时输入后端按工程的 Active Input Handling 自动选择：启用新 Input System 时使用 `InputSystemBackend`，否则回退旧 Input Manager。0.8.2 起新后端支持方向键、小键盘/标点/系统键、鼠标侧键（Mouse3/4）与 `JoystickButton0–15` 手柄按钮；轴名仍只支持 `Vertical/Horizontal/Mouse X/Mouse Y/Mouse ScrollWheel`，自定义轴请迁移 `InputAction`。设置系统改键使用 `IInputService.Bind/Unbind/GetBindings` 与 `InputContexts` 常量。使用 HybridCLR 程序集加载、URP 效果或运行测试时，再核对对应宿主依赖。
 2. 在启动场景通过 `UPandaGF → 创建UPGameRoot` 创建根节点。该菜单只添加根节点。需要示例时先导入 [Startup](Samples~/README.md)，手动挂载 `GameLaunchExample`。每个应用只保留一条启动流程，将启动场景加入 Build Settings。
-3. 在 Inspector 选择资源模式。编辑器直读使用 AssetDatabase；Player 可直接使用 `Resources` 目录，或使用 AssetBundle（先按目标平台打包并生成 `assetData.assetref`）。保存场景会把根配置导出到 `Assets/StreamingAssets/Data/GameRootConfig.json`。
+3. 在 Inspector 选择资源模式。编辑器直读使用 AssetDatabase。Player 可直接使用 `Resources` 目录，或使用 AssetBundle（先按目标平台打包并生成 `assetData.assetref`）。保存场景会把根配置导出到 `Assets/StreamingAssets/Data/GameRootConfig.json`。v2 中的 `logConfig` 负责日志输出，`EnableDebugModel` 负责控制台显示。详见[日志输出设置](Runtime/Diagnostics/README.md#配置日志输出)。
 4. 在 `GameLaunchExample` 上将 `firstScene` 改为工程中实际存在的场景路径，或在自己的入口等待根就绪，再调用 `root.Services.Scenes.LoadAsync(...)`。AB 场景使用清单登记的完整路径。接入热更前，先验证随包资源能启动。
 
-**Cinemachine**：UPM 安装会随包解析 `com.unity.cinemachine@2.10.3`，可选适配器程序集 `UPandaGF.Cinemachine` 在检测到 2.x 时启用。业务 asmdef 直接使用 `CinemachineBrain` 或 `CinemachineVirtualCamera` 时需要引用 `Cinemachine`。源码拷贝可按需手动安装同版本。适配器支持 2.x，升级到 3.x 前请检查业务及预制体对旧适配器的引用。设置系统的 `graphics.fieldOfView` 默认由 `SettingsCameraBinder` 作用于真实 `Camera`；若要驱动虚拟相机，可挂 `SettingsCinemachineBinder`，或在设置变更事件中读取该值并写入 `CinemachineVirtualCamera.m_Lens.FieldOfView`。
+**Cinemachine**　完整 UPM 和本地相机扩展会自动解析 `com.unity.cinemachine@2.10.3`，可选适配器程序集 `UPandaGF.Cinemachine` 在检测到 2.x 时启用。业务 asmdef 直接使用 `CinemachineBrain` 或 `CinemachineVirtualCamera` 时需要引用 `Cinemachine`。源码拷贝可按需手动安装同版本。适配器支持 2.x，升级到 3.x 前请检查业务及预制体对旧适配器的引用。设置系统的 `graphics.fieldOfView` 默认由 玩法模块的 `SettingsCameraBinder` 作用于真实 `Camera`。若要驱动虚拟相机，可挂 `SettingsCinemachineBinder`，或在设置变更事件中读取该值并写入 `CinemachineVirtualCamera.m_Lens.FieldOfView`。
 
 [启动与配置](Runtime/Composition/GameRoot/README.md) · [启动示例](Samples~/Startup/GameLaunchExample.cs) · [AssetBundle 打包](Editor/AssetBundleTools/README.md)
 

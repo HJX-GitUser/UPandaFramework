@@ -10,7 +10,7 @@ namespace UPandaGF.EditorTools
     /// 日志系统诊断窗口（菜单：UPandaGF/日志系统/日志系统诊断）。
     ///
     /// 用来回答排查日志时最耗时的三个问题：
-    ///   1) 日志开关到底开了没？—— OPEN_PLOG 宏状态、PLogger.IsInitialized、cfg 各开关（面板上可直接改，运行时立即生效）
+    ///   1) 日志开关到底开了没？—— OPEN_PLOG 宏状态、PLogger.IsInitialized、cfg 各开关（播放期间可临时调整级别与格式）
     ///   2) 日志文件写哪去了、有没有在写？—— 完整路径、文件大小、PLogHelper 是否存活、待写条数
     ///   3) 日志链路通不通？—— 一键发测试日志 + 实时看窗口收到的最近日志
     /// </summary>
@@ -92,10 +92,10 @@ namespace UPandaGF.EditorTools
 #if OPEN_PLOG
                 EditorGUILayout.LabelField("OPEN_PLOG 宏：已定义（日志调用参与编译）");
 #else
-                EditorGUILayout.HelpBox("当前未定义 OPEN_PLOG 宏 —— 所有 PLogger 调用都已在编译期被整体剔除，日志一定不会输出。\n" +
-                    "需要日志请执行菜单：UPandaGF -> 日志系统 -> 启动日志（会为 Standalone/iOS/Android/WebGL 四个平台组添加宏）。", MessageType.Warning);
+                EditorGUILayout.HelpBox("未定义 OPEN_PLOG。普通日志、警告和文件模块初始化已剔除，错误与异常仍可输出。\n" +
+                    "如需启用，请使用 UPandaGF → 日志系统 → 启动日志。", MessageType.Info);
 #endif
-                EditorGUILayout.LabelField($"配置是否已初始化：{PLogger.IsInitialized}（false = 尚未读到 StreamingAssets/Data/LogConfig.json，正在用默认配置）");
+                EditorGUILayout.LabelField("PLogger 初始化", PLogger.IsInitialized ? "已初始化" : "尚未初始化");
             }
         }
 
@@ -110,21 +110,23 @@ namespace UPandaGF.EditorTools
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("运行时开关（改动立即生效）", EditorStyles.boldLabel);
-                cfg.openLog = EditorGUILayout.Toggle("总开关 openLog", cfg.openLog);
-                EditorGUI.indentLevel++;
-                cfg.openWarning = EditorGUILayout.Toggle("输出 Warning", cfg.openWarning);
-                cfg.openError = EditorGUILayout.Toggle("输出 Error / Exception", cfg.openError);
-                EditorGUI.indentLevel--;
+                EditorGUILayout.LabelField("当前日志设置（内存）", EditorStyles.boldLabel);
+                EditorGUILayout.HelpBox("播放期间可以临时调整输出。要持久化设置，请在 UPGameRoot 的“日志与调试”中修改并保存场景。", MessageType.Info);
+                using (new EditorGUI.DisabledScope(!Application.isPlaying))
+                {
+                    cfg.openLog = EditorGUILayout.Toggle("普通日志 openLog", cfg.openLog);
+                    EditorGUI.indentLevel++;
+                    cfg.openWarning = EditorGUILayout.Toggle("输出 Warning", cfg.openWarning);
+                    cfg.openError = EditorGUILayout.Toggle("输出 Error / Exception", cfg.openError);
+                    EditorGUI.indentLevel--;
 
-                cfg.addHeadFix = EditorGUILayout.Toggle("添加前缀 addHeadFix", cfg.addHeadFix);
-                if (cfg.addHeadFix) cfg.logHeadFix = EditorGUILayout.TextField("前缀 logHeadFix", cfg.logHeadFix);
-                cfg.openTime = EditorGUILayout.Toggle("显示时间 openTime", cfg.openTime);
-                cfg.showThreadID = EditorGUILayout.Toggle("显示线程号 showThreadID", cfg.showThreadID);
-                cfg.maxLogLength = EditorGUILayout.IntField("单条最大长度 maxLogLength（0=不限）", cfg.maxLogLength);
-                cfg.logSave = EditorGUILayout.Toggle("落盘 logSave（下次初始化生效）", cfg.logSave);
-                cfg.saveOverwrite = EditorGUILayout.Toggle("覆盖写入 saveOverwrite", cfg.saveOverwrite);
-                cfg.logFileSavePath = EditorGUILayout.TextField("相对路径 logFileSavePath", cfg.logFileSavePath);
+                    cfg.addHeadFix = EditorGUILayout.Toggle("添加前缀 addHeadFix", cfg.addHeadFix);
+                    if (cfg.addHeadFix) cfg.logHeadFix = EditorGUILayout.TextField("前缀 logHeadFix", cfg.logHeadFix);
+                    cfg.openTime = EditorGUILayout.Toggle("显示时间 openTime", cfg.openTime);
+                    cfg.showThreadID = EditorGUILayout.Toggle("显示线程号 showThreadID", cfg.showThreadID);
+                    cfg.maxLogLength = EditorGUILayout.IntField("单条最大长度 maxLogLength（0=不限）", cfg.maxLogLength);
+                }
+                EditorGUILayout.LabelField("文件输出（启动设置）", cfg.logSave ? (cfg.saveOverwrite ? "开启，覆盖写入" : "开启，按时间命名") : "关闭");
             }
         }
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -185,9 +185,8 @@ namespace UPandaGF.GFEditor
                 throw new InvalidOperationException("缺少框架启动配置：" + UPGameRootConfigFile.AssetPath
                     + "，请先打开启动场景并保存一次场景（面板会自动写入该文件）。");
 
-            var config = UPGameRootConfigFile.FromJson(File.ReadAllText(path, Encoding.UTF8));
-            if (config == null)
-                throw new InvalidOperationException("框架启动配置解析失败：" + UPGameRootConfigFile.AssetPath);
+            string original = File.ReadAllText(path, Encoding.UTF8);
+            var config = UPGameRootConfigPersistence.ParseRoot(original);
 
             string bundleTarget = BundleTargetName(target);
             bool changed = false;
@@ -208,10 +207,19 @@ namespace UPandaGF.GFEditor
             ValidateAssetBundleOutput(config);
 
             if (!changed) return;
-            File.WriteAllText(path, UPGameRootConfigFile.ToJson(config), new UTF8Encoding(false));
+            // 只对齐平台字段，日志来源、项目自定义字段和数组内容沿用原文件。
+            string changes = JsonUtility.ToJson(new BuildTargetFields { bundleTarget = bundleTarget, LoadAssetPath = config.LoadAssetPath });
+            UPGameRootConfigPersistence.WriteJson(path, UPGameRootConfigPersistence.MergeRoot(original, changes), true);
             AssetDatabase.ImportAsset(UPGameRootConfigFile.AssetPath);
             Debug.Log($"[FrameworkBuild] 已把 {UPGameRootConfigFile.AssetPath} 对齐到构建目标 {bundleTarget}"
                 + $"（LoadAssetPath={config.LoadAssetPath}）。");
+        }
+
+        [Serializable]
+        private sealed class BuildTargetFields
+        {
+            public string bundleTarget;
+            public string LoadAssetPath;
         }
 
         /// <summary>

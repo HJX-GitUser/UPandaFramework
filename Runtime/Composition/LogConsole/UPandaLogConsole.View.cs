@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -117,6 +117,7 @@ namespace UPandaGF
         /// <summary>打开显示设置页。</summary>
         public void OpenSettings()
         {
+            if (!debugAllowed) return;
             Show();
             page = ConsolePage.Settings;
             pageScroll = Vector2.zero;
@@ -125,6 +126,7 @@ namespace UPandaGF
         /// <summary>打开框架诊断页。</summary>
         public void OpenDiagnostics()
         {
+            if (!debugAllowed) return;
             Show();
             page = ConsolePage.Diagnostics;
             pageScroll = Vector2.zero;
@@ -165,6 +167,7 @@ namespace UPandaGF
 
         partial void ResetViewAfterClear()
         {
+            visibleEntries.Clear();
             selected = -1;
             listScroll = Vector2.zero;
             detailScroll = Vector2.zero;
@@ -254,7 +257,7 @@ namespace UPandaGF
 
         private void OnGUI()
         {
-            if (!visible) return;
+            if (!debugAllowed || !visible) return;
             LoadPreferences();
             GUISkin previousSkin = GUI.skin;
             if (icons != null && icons.scrollerSkin != null) GUI.skin = icons.scrollerSkin;

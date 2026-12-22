@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections;
-using System.IO;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
@@ -59,12 +58,6 @@ namespace UPandaGF.Tests
         [UnityTest]
         public IEnumerator GameRootCreatesMissingLogConsoleAtRuntime()
         {
-            string dataDirectory = Path.Combine(Application.streamingAssetsPath, "Data");
-            Directory.CreateDirectory(dataDirectory);
-            string logConfigPath = Path.Combine(dataDirectory, "LogConfig.json");
-            byte[] originalLogConfig = File.Exists(logConfigPath) ? File.ReadAllBytes(logConfigPath) : null;
-            File.WriteAllText(logConfigPath, JsonUtility.ToJson(new LogConfig()));
-
             var go = new GameObject("MissingLogConsoleRoot");
             go.SetActive(false);
             var root = go.AddComponent<UPGameRoot>();
@@ -90,20 +83,12 @@ namespace UPandaGF.Tests
             Task shutdown = root.ShutdownAsync();
             while (!shutdown.IsCompleted) yield return null;
             UnityEngine.Object.DestroyImmediate(go);
-            if (originalLogConfig == null) File.Delete(logConfigPath);
-            else File.WriteAllBytes(logConfigPath, originalLogConfig);
             if (failure != null) throw failure;
         }
 
         [UnityTest]
         public IEnumerator GameRootStartsInNoAssetBundleMode()
         {
-            string dataDirectory = Path.Combine(Application.streamingAssetsPath, "Data");
-            Directory.CreateDirectory(dataDirectory);
-            string logConfigPath = Path.Combine(dataDirectory, "LogConfig.json");
-            byte[] originalLogConfig = File.Exists(logConfigPath) ? File.ReadAllBytes(logConfigPath) : null;
-            File.WriteAllText(logConfigPath, JsonUtility.ToJson(new LogConfig()));
-
             var go = new GameObject("ResourcesGameRoot");
             go.SetActive(false);
             var root = go.AddComponent<UPGameRoot>();
@@ -130,8 +115,6 @@ namespace UPandaGF.Tests
             Task shutdown = root.ShutdownAsync();
             while (!shutdown.IsCompleted) yield return null;
             UnityEngine.Object.DestroyImmediate(go);
-            if (originalLogConfig == null) File.Delete(logConfigPath);
-            else File.WriteAllBytes(logConfigPath, originalLogConfig);
             if (failure != null) throw failure;
         }
     }

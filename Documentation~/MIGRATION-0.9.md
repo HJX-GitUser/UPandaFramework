@@ -1,6 +1,14 @@
-# 0.9.0 到 0.9.8 升级检查
+# 0.9.0 到 0.9.9 升级检查
 
 本次保留原有场景、资源路径、组件脚本 GUID 和公共契约。已使用默认启动流程的工程可以沿用原入口。建议在工程副本中先验证以下行为。
+
+## 从 0.9.8 升级
+
+1. 原有完整安装可以继续使用。只需核心或部分玩法时，请在项目副本中按[分包说明](MODULES.md)切换，确认场景、预制体、业务 asmdef 和 Resources 路径均有对应模块。使用教学 Shader、Visuals 或跨模块演示的项目请保留完整安装。
+2. 将读取 `UIManager.panelDic` 的代码逐步迁移到 `OpenPanelsByPath`。旧字段仍可读取，开关面板请调用管理器接口。遍历时需要关闭面板请用 `GetOpenPanels()` 的快照。自定义 `IUIService` 无需修改。
+3. 对混用目录和单独分配资源的 AssetBundle 变体重新检查。比较时按区分大小写的文件主名计数，忽略扩展名和路径。若出现新警告，请确认同名文件的份数和额外分配项。
+4. 日志设置只保存在 `GameRootConfig.json` 的 `logConfig` 中。已移除独立文件、组件上的日志字段和手动生成、导入工具。升级前若有自定义值，请在 `UPGameRoot → 日志与调试 → 日志输出设置` 填入并保存场景。v1 和未标明版本的根配置读入后统一为 v2，缺少的字段使用默认值。启动代码由根节点初始化日志，项目脚本不再单独初始化 `DebugerInit`。[日志配置说明](../Runtime/Diagnostics/README.md#配置日志输出)
+5. `EnableDebugModel=false` 会禁止根节点管理的控制台订阅和打开，包括错误自动弹出。需要保留手动打开时，请开启调试并关闭控制台的 `OpenOnError`。未定义 `OPEN_PLOG` 时，`PLogger.InitLog` 仍会应用 `openError` 等运行设置，请核对根配置的错误开关。
 
 ## 从 0.9.5 升级
 
@@ -13,7 +21,7 @@
 
 - 选择 Assets 源码或 UPM 其中一种安装方式，保留资源的 `.meta`。不要在同一工程中重复安装。升级后运行 `UPandaGF → 框架 → 运行总览 → 校验面板`，检查设置面板只有一份 Resources 资源。工具获取面板实际路径时使用 `SettingsPanelGenerator.ResolvedPrefabPath`。
 - 任务、交互评分和回放模块已移除对基础玩法程序集的直接引用。业务代码使用哪一组类型，就在业务 asmdef 中显式引用对应程序集。自定义编译条件开启后也要检查一次。
-- 源码方式可省略 Cinemachine。UPM 仍自动安装 2.10.3。相机适配器只支持 2.x。已有虚拟相机绑定的项目请先保留 2.x，避免场景引用失效。
+- 源码方式可省略 Cinemachine。完整 UPM 和单独的相机扩展仍自动安装 2.10.3。相机适配器只支持 2.x。已有虚拟相机绑定的项目请先保留 2.x，避免场景引用失效。
 
 - 用同步脚本导入时，请检查 `Runtime/Shader/ShaderLibrary/Library` 中的组件和 .meta 一并到位。旧拷贝若缺少该目录，可重新同步。教学资源的渲染管线要求见[资料说明](../Runtime/Shader/README.md)。
 - UPM 使用 IL2CPP 时，请保留 [link.xml](../Runtime/Assets/Serialization/link.xml) 和包内编辑器程序集。可用包含字典的热更清单做一次完整编码、写入和读回，覆盖裁剪后的运行路径。

@@ -90,6 +90,24 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 
 `UILoadInfo.placement` 控制根节点布局：`FullScreen`（默认，铺满层级）、`Window`（保留预制体尺寸/锚点并居中）、`Preserve`（完全保留预制体布局）。`modal` 开启模态遮挡，`pauseGame` 申请暂停凭据，`closeOnBack` 控制返回键（默认 true），`order` 控制同层排序，`pool = true` 让面板关闭后进入空闲池复用。
 
+## 查询已打开的面板
+
+使用 `IUIService` 时，按类型调用 `GetPanel<T>()` 或 `GetPanel(Type)`。需要按层序遍历或在循环中关闭面板时，先用 `GetOpenPanels()` 取得句柄快照。
+
+持有 `UIManager` 的代码可将 `manager.panelDic.TryGetValue(...)` 迁移到 `manager.OpenPanelsByPath.TryGetValue(...)`。键沿用 `UILoadInfo.loadPath`，大小写必须匹配。
+
+```csharp
+public static InventoryPanel FindInventory(UIManager manager)
+{
+    var panels = manager.OpenPanelsByPath;
+    return panels.TryGetValue("UI/InventoryPanel", out var panel) ? panel as InventoryPanel : null;
+}
+```
+
+`OpenPanelsByPath` 是实时的 `IReadOnlyDictionary<string, BasePanel>`。同一管理器返回同一视图，加载中的请求和池中空闲实例不在其中。关闭、外部销毁、热更重置和管理器关闭都会同步移除对应记录。请在主线程读取，遍历期间不要开关面板。只读限制适用于字典，查询结果仍是面板实例。
+
+旧字段 `panelDic` 保留原名称和 `Dictionary<string, BasePanel>` 类型，供旧代码读取。请勿直接增删条目、清空或替换该字段。这些写入会影响旧代码读取的内容，无法控制真实面板或更改新视图。请通过管理器或句柄开关面板。
+
 ## 管理器内部职责
 
 `UIManager` 统一管理进行中的请求、取消、资源租约移交和句柄代次。业务继续使用 `IUIService` 和原有面板 API。
