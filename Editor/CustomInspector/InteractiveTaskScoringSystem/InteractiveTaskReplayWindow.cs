@@ -16,7 +16,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     ///
     /// 数据来源两类：
     ///   ① 「载入当前会话日志」= 直接读场景里 TaskDataManager.Replay（运行中/刚跑完最方便）；
-    ///   ② 从 StreamingAssets 下的 JSON 文件载入（TaskDataManager.SaveReplayLog() 落盘的文件）。
+    ///   ② 载入持久化目录中的 JSON 日志，兼容 StreamingAssets 中的旧日志。
     /// </summary>
     public class InteractiveTaskReplayWindow : EditorWindow
     {
@@ -25,6 +25,8 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         private Vector2 listScroll;
 
         private string[] files = new string[0];
+        private string[] paths = new string[0];
+        private TaskDataManager sourceHost;
         private int fileIndex = -1;
 
         private string filterStepID = "";
@@ -96,12 +98,12 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                     if (newIndex != fileIndex)
                     {
                         fileIndex = newIndex;
-                        LoadFromFile(files[fileIndex]);
+                        LoadFromFile(paths[fileIndex]);
                     }
                 }
                 else
                 {
-                    GUILayout.Label("StreamingAssets 下没有 json 日志", EditorStyles.miniLabel);
+                    GUILayout.Label("未找到评分日志", EditorStyles.miniLabel);
                 }
 
                 GUILayout.FlexibleSpace();
@@ -224,26 +226,32 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         // ---------------------------------------------------------------- 数据
         private void LoadFromScene()
         {
-            TaskDataManager mgr = null;
-            TaskDataManager[] managers = FindObjectsOfType<TaskDataManager>(true);
-            if (managers != null && managers.Length > 0) mgr = managers[0];
-            if (mgr == null) { EditorUtility.DisplayDialog("回放复盘", "场景里没有 TaskDataManager。", "确定"); return; }
+            TaskDataManager mgr = SelectedHost();
+            if (mgr == null) { EditorUtility.DisplayDialog("回放复盘", "请选中需要查看的 TaskDataManager。", "确定"); return; }
             if (mgr.Replay == null) { EditorUtility.DisplayDialog("回放复盘", "还没有日志：请先运行场景完成任务，或关闭了 enableReplayLog。", "确定"); return; }
 
             log = mgr.Replay;
+            sourceHost = mgr;
             source = "当前会话（内存）";
             cursor = 0f;
             selectedEntry = -1;
             Repaint();
         }
 
-        private void LoadFromFile(string fileName)
+        private static TaskDataManager SelectedHost()
         {
-            string path = Path.Combine(Application.streamingAssetsPath, fileName);
+            TaskDataManager[] managers = FindObjectsOfType<TaskDataManager>(true);
+            if (managers.Length == 1) return managers[0];
+            return Selection.activeTransform != null ? TaskDataManager.ResolveHost(Selection.activeTransform) : null;
+        }
+
+        private void LoadFromFile(string path)
+        {
             ReplayLog loaded = TaskDataManager.LoadReplayLog(path);
             if (loaded == null) { EditorUtility.DisplayDialog("回放复盘", "载入失败：" + path, "确定"); return; }
             log = loaded;
-            source = fileName;
+            source = Path.GetFileName(path);
+            sourceHost = SelectedHost();
             cursor = 0f;
             selectedEntry = -1;
             Repaint();
@@ -251,18 +259,22 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private void RefreshFileList()
         {
-            List<string> result = new List<string>();
-            string dir = Application.streamingAssetsPath;
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            var labels = new List<string>();
+            var locations = new List<string>();
+            foreach (string dir in new[] { TaskDataManager.ReplayDirectory, Application.streamingAssetsPath })
             {
-                string[] all = Directory.GetFiles(dir, "*.json");
-                for (int i = 0; i < all.Length; i++)
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                bool legacy = dir == Application.streamingAssetsPath;
+                foreach (string path in Directory.GetFiles(dir, "*.json"))
                 {
-                    string name = Path.GetFileName(all[i]);
-                    if (name.StartsWith("replay_") || name.Contains("replay")) result.Add(name);
+                    string name = Path.GetFileName(path);
+                    if (legacy && !name.Contains("replay")) continue;
+                    labels.Add(legacy ? "[旧版] " + name : name);
+                    locations.Add(path);
                 }
             }
-            files = result.ToArray();
+            files = labels.ToArray();
+            paths = locations.ToArray();
             if (fileIndex >= files.Length) fileIndex = -1;
         }
 
@@ -307,7 +319,8 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         private void LocateStep(string stepID, bool focus = false)
         {
             if (string.IsNullOrEmpty(stepID)) return;
-            TaskStepBase[] steps = FindObjectsOfType<TaskStepBase>(true);
+            if (sourceHost == null) return;
+            TaskStepBase[] steps = sourceHost.GetOwnedSteps(true);
             for (int i = 0; i < steps.Length; i++)
             {
                 TaskStepBase step = steps[i];
@@ -322,7 +335,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         private void ExportCsv()
         {
             if (log == null) return;
-            string path = EditorUtility.SaveFilePanel("导出回放 CSV", Application.streamingAssetsPath,
+            string path = EditorUtility.SaveFilePanel("导出回放 CSV", Application.persistentDataPath,
                 "replay_" + log.taskName + ".csv", "csv");
             if (string.IsNullOrEmpty(path)) return;
             try

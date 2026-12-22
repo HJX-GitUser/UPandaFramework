@@ -55,10 +55,10 @@ jobs:
         testMode: [ editmode, playmode ]
         include:
           - testMode: editmode
-            minTests: 154
+            minTests: 167
             assembly: UPandaGF.Tests.EditMode
           - testMode: playmode
-            minTests: 414
+            minTests: 446
             assembly: UPandaGF.Tests
     steps:
       - name: 要求已配置宿主工程

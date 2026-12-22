@@ -41,7 +41,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             {
                 // 修复：若已无处于目标检查阶段的子步骤（都在播放动画），本次点击不判为操作错误
                 if (!HasTargetCheckStep()) return;
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("<color=red>操作错误!!!</color>"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("<color=red>操作错误!!!</color>", taskStep.Host));
                 taskStep.AddErroTimes();
             }
         }

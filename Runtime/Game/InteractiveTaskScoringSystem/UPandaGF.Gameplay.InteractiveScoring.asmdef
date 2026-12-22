@@ -2,6 +2,7 @@
     "name": "UPandaGF.Gameplay.InteractiveScoring",
     "rootNamespace": "",
     "references": [
+        "UPandaGF.Contracts",
         "UPandaGF.Core",
         "UPandaGF.Diagnostics"
     ],

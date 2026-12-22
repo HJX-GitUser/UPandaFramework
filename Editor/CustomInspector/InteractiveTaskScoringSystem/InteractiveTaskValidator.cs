@@ -35,7 +35,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     /// 本工具在开工前/提交前做一次体检，把静默失败变成显式报告，并支持一键修复。
     ///
     /// 校验项：
-    ///   1. TaskDataManager 是否存在/唯一、taskSteps 是否配置；
+    ///   1. 每个交互实体是否有明确的任务宿主、taskSteps 是否配置；
     ///   2. 配置步骤数量与场景 TaskStepBase 节点数量是否一致；
     ///   3. 每步是否绑定正确的 TaskStepData、是否只有一个操作组；
     ///   4. 操作 ID 是否为空、与层级推导值是否一致、是否有实体声明、是否重复声明；
@@ -56,13 +56,20 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 Add(issues, TaskIssueLevel.Error, "场景里没有 TaskDataManager，任务无法运行（请添加一个并配置 taskSteps）", null);
                 return Finish(issues, out errorCount, out warningCount);
             }
-            if (managers.Length > 1)
+            var owned = new Dictionary<TaskDataManager, List<TaskEntityBase>>();
+            foreach (TaskDataManager manager in managers) owned[manager] = new List<TaskEntityBase>();
+            foreach (TaskEntityBase entity in UnityEngine.Object.FindObjectsOfType<TaskEntityBase>(true))
             {
-                Add(issues, TaskIssueLevel.Warning, $"场景里有 {managers.Length} 个 TaskDataManager，建议只保留一个（否则 Instance 会被最后一个覆盖）", managers[1]);
+                TaskDataManager owner = entity.Host;
+                if (owner != null && owned.TryGetValue(owner, out var items)) items.Add(entity);
+                else Add(issues, TaskIssueLevel.Error, $"{PathOf(entity)} 没有唯一的评分宿主，请设置 Host 或移到宿主层级下。", entity);
             }
+            foreach (var pair in owned) ValidateHost(pair.Key, pair.Value, issues);
+            return Finish(issues, out errorCount, out warningCount);
+        }
 
-            // ---- 收集实体注册表 ----
-            TaskEntityBase[] entities = UnityEngine.Object.FindObjectsOfType<TaskEntityBase>(true);
+        private static void ValidateHost(TaskDataManager manager, List<TaskEntityBase> entities, List<TaskIssue> issues)
+        {
             Dictionary<string, List<TaskEntityBase>> declared = new Dictionary<string, List<TaskEntityBase>>();
             foreach (TaskEntityBase e in entities)
             {
@@ -91,23 +98,15 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 Add(issues, TaskIssueLevel.Error, $"操作ID「{kv.Key}」被 {kv.Value.Count} 个实体重复声明，FindEntity 只会返回其中一个：{names}", kv.Value[0]);
             }
 
-            // ---- 逐个 TaskDataManager 校验 ----
             HashSet<string> usedIDs = new HashSet<string>();
-            foreach (TaskDataManager mgr in managers)
-            {
-                if (mgr == null) continue;
-                ValidateManager(mgr, declared, usedIDs, issues);
-            }
+            ValidateManager(manager, declared, usedIDs, issues);
 
             // ---- 孤儿 ID ----
             foreach (KeyValuePair<string, List<TaskEntityBase>> kv in declared)
             {
                 if (usedIDs.Contains(kv.Key)) continue;
-                if (!HasOperationWithID(managers, kv.Key))
-                    Add(issues, TaskIssueLevel.Warning, $"操作ID「{kv.Key}」被 {PathOf(kv.Value[0])} 声明，但没有任何 OperationCheckBase 引用它", kv.Value[0]);
+                Add(issues, TaskIssueLevel.Warning, $"操作ID「{kv.Key}」被 {PathOf(kv.Value[0])} 声明，但宿主中没有任何 OperationCheckBase 引用它", kv.Value[0]);
             }
-
-            return Finish(issues, out errorCount, out warningCount);
         }
 
         private static void ValidateManager(TaskDataManager mgr, Dictionary<string, List<TaskEntityBase>> declared, HashSet<string> usedIDs, List<TaskIssue> issues)
@@ -115,7 +114,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             TaskConfig config = mgr.taskSteps;
             // P2：步骤执行顺序由 TaskStepData.order 决定（order 相同再看节点层级顺序，
             // 与 TaskDataManager.SortStepsByOrder 口径一致），所以「按顺序应为」这类检查必须用同样的排序，否则会误报。
-            TaskStepBase[] steps = SortByOrder(mgr.GetComponentsInChildren<TaskStepBase>(true));
+            TaskStepBase[] steps = SortByOrder(mgr.GetOwnedSteps(true));
 
             if (config == null)
             {
@@ -301,7 +300,11 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 Add(issues, TaskIssueLevel.Error,
                     $"{PathOf(leaf)} 的操作ID「{id}」没有任何实体声明（StepIDGroup），运行时必然报「实体ID获取失败」", leaf);
             }
-            else if (leaf.TargetEntity == null)
+            else if (leaf.TargetEntity != null && leaf.TargetEntity.Host != mgr)
+            {
+                Add(issues, TaskIssueLevel.Error, $"{PathOf(leaf)} 的 TargetEntity 属于另一个任务宿主", leaf);
+            }
+            else if (leaf.TargetEntity == null && declared[id].Count == 1)
             {
                 List<TaskEntityBase> candidates = declared[id];
                 Add(issues, TaskIssueLevel.Info,
@@ -315,7 +318,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                         MarkDirty(captured);
                     });
             }
-            else if (!ContainsID(leaf.TargetEntity, id))
+            else if (leaf.TargetEntity != null && !ContainsID(leaf.TargetEntity, id))
             {
                 Add(issues, TaskIssueLevel.Warning,
                     $"{PathOf(leaf)} 的 TargetEntity（{PathOf(leaf.TargetEntity)}）并没有声明该操作ID「{id}」", leaf);
@@ -351,7 +354,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         public static void RecalcAllIDs(TaskDataManager mgr)
         {
             if (mgr == null) return;
-            TaskStepBase[] steps = mgr.GetComponentsInChildren<TaskStepBase>(true);
+            TaskStepBase[] steps = mgr.GetOwnedSteps(true);
             foreach (TaskStepBase step in steps)
             {
                 if (step == null || step.taskStepData == null) continue;
@@ -487,18 +490,6 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                     ids.Add(op.OperatingStepID);
             }
             return ids;
-        }
-
-        private static bool HasOperationWithID(TaskDataManager[] managers, string id)
-        {
-            foreach (TaskDataManager mgr in managers)
-            {
-                if (mgr == null) continue;
-                OperationCheckBase[] ops = mgr.GetComponentsInChildren<OperationCheckBase>(true);
-                foreach (OperationCheckBase op in ops)
-                    if (op != null && op.OperatingStepID == id) return true;
-            }
-            return false;
         }
 
         private static bool ContainsID(TaskEntityBase entity, string id)

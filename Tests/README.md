@@ -30,6 +30,20 @@
 
 GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-results.sh` 校验 NUnit XML。每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。本地 `run-tests.ps1` 传入 `-PackagePath` 时默认先用 `-quit` 预热编译，`run-tests.sh` 同步后直接运行测试。两种本地脚本均按测试平台运行，包含宿主测试。 [CI 说明](../Tools/ci/README.md)
 
+## 0.9.6 到 0.9.8 定向回归
+
+- [任务提交](PlayMode/QuestTurnInTests.cs)覆盖逐项重试、入账收据、重入、读档续发、旧档和下一轮日常任务。[交互评分](PlayMode/ScoringHostTests.cs)覆盖同名实体、嵌套宿主、换绑、销毁和持久化日志。
+- [输入扩展](PlayMode/InputExtensionsTests.cs)覆盖组合键、长短按、暂停、指针与摇杆。开启 `ENABLE_INPUT_SYSTEM` 后，用两个模拟手柄检查独占输入、按键捕获和设备移除。
+- 在 [P1 回归](PlayMode/P1RegressionTests.cs) 中筛选 `VehicleOrbit` 和 `PerformanceWindow`。前者检查暂停、UI 阻断、旧表回退与禁用。后者检查采样上限、同帧去重和计数器释放。
+- [下载中断](PlayMode/HotUpdateRegressionTests.cs)通过本机回环 HTTP 提前结束响应，核对旧清单、旧文件、重试结果与重新打开后的版本。
+
+## 0.9.5 定向回归
+
+- [模板完整性](EditMode/QuestTemplateAssetTests.cs)与[安装器](EditMode/QuestInstallerTests.cs)校验四个任务的 GUID、目标、前置关系、重复调用、同 ID 和同资源路径冲突。
+- [六轴场景与相机](EditMode/RuntimeSampleAssetTests.cs)检查关节链、末端、材质与可选管线依赖。Git 包只读场景在临时副本中打开，测试结束后清理。
+- [体积云](EditMode/CloudSampleTests.cs)检查场景和材质依赖、空引用、逐片回退、矩阵复用及材质隔离。[水面与暗角](EditMode/VignetteAndWaterAssetTests.cs)检查具体的 Shader、贴图导入设置及 FBX 子网格。画面仍需在 Built-in 图形环境下检查。
+- [独立 UI](PlayMode/FrameworkRegressionTests.cs)检查停用父节点下的事件系统、缓存组件被禁用后重设画布，以及保留禁止自动创建的配置。
+
 ## 0.9.2 至 0.9.4 定向回归
 
 - EditMode 的 `Timer_DisposeInsideCallbackCancelsPendingWork` 检查回调中关闭服务时能否安全取消新增的异步延时。
@@ -43,7 +57,7 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 构建脚本回归使用临时替身，验证空目录、缺少运行依赖、WebGL 关键文件不完整或零字节 APK 均不能通过。复制回归检查保留嵌套的 `ShaderLibrary/Library`，排除包根缓存。
 
 - 分别使用 Assets 源码和 UPM 安装。EditMode 的 `SettingsPanelAssetTests` 校验预制体 GUID、运行时资源路径、生成器定位和包模式下的重复生成。仅在包安装时调用生成菜单，保留项目中已有的源码预制体。
-- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 154 和 414 项通过。宿主自带测试不计入框架基线。
+- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 167 和 446 项通过。宿主自带测试不计入框架基线。
 - 在仓库根运行 `python3 Tools/ci/test_package_install.py` 与 `python3 Tools/ci/test_check_results.py`，验证同步目录、清单合并、重复安装、异常退出和报告校验。参见 [CI 指南](../Tools/ci/README.md)。
 
 ## 0.9.0 定向回归
@@ -67,6 +81,19 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 在仓库根目录运行 `python3 Tools/ci/test_check_results.py`，对比两个检查器处理相同 NUnit 样本时的退出状态。定向测试不替代全量基线校验。
 
 ## 历史与发布验证
+
+0.9.8 的隔离宿主实测如下。两种安装方式包含相同用例。开启新输入后端后会额外编译输入映射和模拟手柄测试。
+
+| 宿主 | 通过数 |
+| --- | --- |
+| Unity 2021.3.45f2c1，源码与本地 Git UPM | 每种方式分别通过 167 项 EditMode、446 项 PlayMode、2 项太空场景，包含外部注入、场景自带根和独立入口。 |
+| Unity 2022.3.53f1c1，空白工程本地 `file:` 包，Active Input Handling 为 Both | 239 项 EditMode、447 项框架 PlayMode、1 项示例 PlayMode，另导入六组示例、编译两份脚本模板。 |
+
+以上运行均无跳过，各测试进程正常退出。Windows IL2CPP 用 0.9.0 创建的存档和场景核对升级，覆盖交互日志读回、拒绝损坏的暂存资源及重试成功。HTTP 中断回归使用本地回环服务。实体手柄和移动设备仍需单独验收。
+
+0.9.5 在 Unity 2021.3.45f2c1 的源码宿主（Direct3D 11）和本地 Git UPM 宿主各通过一轮完整验证。每轮包含 167 项 EditMode、416 项 PlayMode、2 项太空场景测试，零跳过，所有进程正常退出。场景测试覆盖主工程入口（外部注入和场景自带游戏根）及独立启动。
+
+Unity 2022.3.53f1c1 空白工程通过本地 `file:` 包导入六组示例并编译两份脚本模板，验证了 167 项 EditMode 与 3 项 PlayMode。两版 Unity 的无图形批处理都出现过写完 XML 后退出超时，超时的运行按失败记录。复测时请同时核对进程退出码和测试结果。
 
 0.9.4 候选版的隔离工程记录如下，原始报告保存在框架仓库外。这些数字描述当次验证范围，复测时请单独记录结果。
 

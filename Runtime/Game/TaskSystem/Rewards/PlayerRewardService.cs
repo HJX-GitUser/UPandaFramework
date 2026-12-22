@@ -62,7 +62,8 @@ namespace UPandaGF.Gameplay.Tasks
         {
             if (amount <= 0) return;
             experience += amount;
-            if (OnExperienceChanged != null) OnExperienceChanged(experience);
+            try { OnExperienceChanged?.Invoke(experience); }
+            catch (Exception exception) { Debug.LogException(exception, this); }
             Debug.Log("[奖励] 获得经验 " + amount + "，当前 " + experience);
         }
 
@@ -70,7 +71,8 @@ namespace UPandaGF.Gameplay.Tasks
         {
             if (amount <= 0) return;
             gold += amount;
-            if (OnGoldChanged != null) OnGoldChanged(gold);
+            try { OnGoldChanged?.Invoke(gold); }
+            catch (Exception exception) { Debug.LogException(exception, this); }
             Debug.Log("[奖励] 获得金币 " + amount + "，当前 " + gold);
         }
 
@@ -88,7 +90,8 @@ namespace UPandaGF.Gameplay.Tasks
             {
                 items.Add(new ItemStack(itemId, amount));
             }
-            if (OnItemChanged != null) OnItemChanged(itemId, GetItemAmount(itemId));
+            try { OnItemChanged?.Invoke(itemId, GetItemAmount(itemId)); }
+            catch (Exception exception) { Debug.LogException(exception, this); }
             Debug.Log("[奖励] 获得物品 " + itemId + " x" + amount + "，当前 " + GetItemAmount(itemId));
         }
 

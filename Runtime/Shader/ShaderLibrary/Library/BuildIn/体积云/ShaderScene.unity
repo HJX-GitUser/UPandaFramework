@@ -97,7 +97,7 @@ LightmapSettings:
     m_ExportTrainingData: 0
     m_TrainingDataDestination: TrainingData
     m_LightProbeSampleCountMultiplier: 4
-  m_LightingDataAsset: {fileID: 112000000, guid: b6f9314a74d537843a7420652987a2dc, type: 2}
+  m_LightingDataAsset: {fileID: 0}
   m_LightingSettings: {fileID: 0}
 --- !u!196 &4
 NavMeshSettings:
@@ -164,13 +164,13 @@ MonoBehaviour:
   m_GameObject: {fileID: 180004420}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 2ddbc98f189cb6347a7e471e3f9f6937, type: 3}
+  m_Script: {fileID: 11500000, guid: bf8d20bfbb7e0a343a995245864a2232, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
   volumeSamples: 100
   volumeSize: 500
   Coludmesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
-  cloudsMaterial: {fileID: 2100000, guid: 647d2eb1abd48da4091775644e9e777f, type: 2}
+  cloudsMaterial: {fileID: 2100000, guid: 11931aa4033c317488f33c4caf574cd3, type: 2}
 --- !u!1 &661930291
 GameObject:
   m_ObjectHideFlags: 0
@@ -224,7 +224,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: 87fdec5aafe34e046bbda0050700ef9b, type: 2}
+  - {fileID: 2100000, guid: aecaf6797ff44ed4fb301ea85278b725, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -652,7 +652,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 1913980672}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: c6d07a7184885d542953361d98f91814, type: 3}
+  m_Script: {fileID: 11500000, guid: 4b9c45721c7b8544598cc57bb80656eb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
   moveSpeed: 10

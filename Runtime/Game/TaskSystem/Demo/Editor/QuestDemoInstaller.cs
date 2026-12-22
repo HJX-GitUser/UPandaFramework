@@ -19,9 +19,8 @@ namespace UPandaGF.EditorTools
     /// </summary>
     public static class QuestDemoInstaller
     {
-        private const string ModuleFolder = "Assets/upanda-framework/Runtime/Game/TaskSystem";
-        private const string ResourcesFolder = ModuleFolder + "/Resources";
-        private const string QuestFolder = ResourcesFolder + "/Quests";
+        private const string InstallerGuid = "3d64b21fb15097a4fa61b4c52a9a9cc6";
+        private const string InstallerSuffix = "/Demo/Editor/QuestDemoInstaller.cs";
 
         private const string KillWolvesQuestId = "Quest_KillWolves";
         private const string CollectHerbsQuestId = "Quest_CollectHerbs";
@@ -43,73 +42,71 @@ namespace UPandaGF.EditorTools
         [MenuItem("UPandaGF/Runtime/任务系统/1. 生成示例任务资产", false, 20)]
         public static void CreateSampleQuests()
         {
-            EnsureQuestFolder();
+            // 从脚本本身定位，既支持移动源码目录，也避免向 UPM 宿主复制同名 Resources。
+            string script = AssetDatabase.GUIDToAssetPath(InstallerGuid);
+            if (!script.EndsWith(InstallerSuffix, System.StringComparison.Ordinal))
+                throw new System.InvalidOperationException("无法定位任务模块，请检查 QuestDemoInstaller.cs 及其 .meta。");
+            string folder = script.Substring(0, script.Length - InstallerSuffix.Length)
+                + "/Resources/" + QuestDefinition.ResourceFolder;
+            string[] ids = { KillWolvesQuestId, CollectHerbsQuestId, ReachGateQuestId, DailyPatrolQuestId };
+            var missing = new List<string>();
 
-            // ① 主线：击杀 5 只野狼（无前置，开局即可接受）
-            QuestDefinition killWolves = CreateOrLoadDefinition(KillWolvesQuestId);
-            killWolves.title = "野狼威胁";
-            killWolves.description = "村外的野狼越来越多，去清掉 5 只吧。";
-            killWolves.questType = QuestType.Main;
-            killWolves.autoStart = false;
-            killWolves.isRepeatable = false;
-            killWolves.prerequisites = new List<string>();
-            killWolves.objectives = new List<QuestObjective>
+            // 先检查所有冲突再创建。旧版安装器可能已在宿主生成副本，不能替用户覆盖或删除。
+            foreach (var quest in Resources.LoadAll<QuestDefinition>(QuestDefinition.ResourceFolder))
             {
-                MakeObjective(ObjectiveType.Kill, "wolf", 5, "击杀 5 只野狼")
-            };
-            killWolves.reward = MakeReward(100, 50, new string[] { "wolf_pelt" }, new int[] { 2 });
-            SaveDefinition(killWolves);
+                if (quest == null) continue;
+                string path = AssetDatabase.GetAssetPath(quest);
+                foreach (string id in ids)
+                {
+                    if (path == folder + "/" + id + ".asset") continue;
+                    // 改过 questId 的旧副本仍可能与 Resources.Load 使用同一路径。
+                    string suffix = "/Resources/" + QuestDefinition.ResourceFolder + "/" + id + ".asset";
+                    if (quest.GetQuestId() == id || path.EndsWith(suffix, System.StringComparison.OrdinalIgnoreCase))
+                        throw new System.InvalidOperationException("演示任务 ID 或资源路径冲突，请核对配置：" + id + "，" + path);
+                }
+            }
 
-            // ② 支线：采集 + 对话（多目标 + 自动接受；前置是上面的主线）
-            QuestDefinition collectHerbs = CreateOrLoadDefinition(CollectHerbsQuestId);
-            collectHerbs.title = "给药师采药";
-            collectHerbs.description = "采集 3 株草药，然后交给村口的长老。（本任务 autoStart，前置完成后会自动接受）";
-            collectHerbs.questType = QuestType.Side;
-            collectHerbs.autoStart = true;
-            collectHerbs.isRepeatable = false;
-            collectHerbs.prerequisites = new List<string> { KillWolvesQuestId };
-            collectHerbs.objectives = new List<QuestObjective>
+            foreach (string id in ids)
             {
-                MakeObjective(ObjectiveType.Collect, "herb", 3, "采集 3 株草药"),
-                MakeObjective(ObjectiveType.TalkToNPC, "elder", 1, "把草药交给长老")
-            };
-            collectHerbs.reward = MakeReward(60, 30, new string[] { "herb_potion" }, new int[] { 1 });
-            SaveDefinition(collectHerbs);
+                string path = folder + "/" + id + ".asset";
+                var existing = AssetDatabase.LoadAssetAtPath<QuestDefinition>(path);
+                if (existing != null)
+                {
+                    if (existing.GetQuestId() != id || !existing.ValidateQuest(null))
+                        throw new System.InvalidOperationException("任务 ID 或目标无效，已保留原文件：" + path);
+                    continue;
+                }
+                if (!folder.StartsWith("Assets/", System.StringComparison.Ordinal))
+                    throw new System.InvalidOperationException("包内任务缺失或损坏，请检查安装：" + path);
+                if (System.IO.File.Exists(path) || AssetDatabase.IsValidFolder(path))
+                    throw new System.InvalidOperationException("任务路径已被占用，已保留原资源：" + path);
+                missing.Add(id);
+            }
 
-            // ③ 支线：到达指定地点（单目标 + 前置）
-            QuestDefinition reachGate = CreateOrLoadDefinition(ReachGateQuestId);
-            reachGate.title = "探查村口";
-            reachGate.description = "去村口看看情况。";
-            reachGate.questType = QuestType.Side;
-            reachGate.autoStart = false;
-            reachGate.isRepeatable = false;
-            reachGate.prerequisites = new List<string> { KillWolvesQuestId };
-            reachGate.objectives = new List<QuestObjective>
+            if (missing.Count > 0)
             {
-                MakeObjective(ObjectiveType.ReachLocation, "village_gate", 1, "到达村口")
-            };
-            reachGate.reward = MakeReward(20, 10, null, null);
-            SaveDefinition(reachGate);
-
-            // ④ 日常：可重复任务
-            QuestDefinition dailyPatrol = CreateOrLoadDefinition(DailyPatrolQuestId);
-            dailyPatrol.title = "每日巡逻";
-            dailyPatrol.description = "日常任务：击杀 2 只野狼。提交后可再次接受。";
-            dailyPatrol.questType = QuestType.Daily;
-            dailyPatrol.autoStart = false;
-            dailyPatrol.isRepeatable = true;
-            dailyPatrol.prerequisites = new List<string>();
-            dailyPatrol.objectives = new List<QuestObjective>
-            {
-                MakeObjective(ObjectiveType.Kill, "wolf", 2, "巡逻并击杀 2 只野狼")
-            };
-            dailyPatrol.reward = MakeReward(30, 20, null, null);
-            SaveDefinition(dailyPatrol);
-
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
-            Debug.Log("[QuestDemo] 已生成 4 个示例任务资产：" + QuestFolder);
-            Selection.activeObject = AssetDatabase.LoadAssetAtPath<QuestDefinition>(QuestFolder + "/" + KillWolvesQuestId + ".asset");
+                EditorAssetPathUtility.EnsureFolder(folder);
+                if (!AssetDatabase.IsValidFolder(folder))
+                    throw new System.IO.IOException("无法创建任务目录：" + folder);
+                foreach (string id in missing)
+                {
+                    string path = folder + "/" + id + ".asset";
+                    QuestDefinition quest = CreateDefaultQuest(id);
+                    try
+                    {
+                        AssetDatabase.CreateAsset(quest, path);
+                        if (AssetDatabase.GetAssetPath(quest) != path)
+                            throw new System.IO.IOException("未能创建演示任务：" + path);
+                    }
+                    finally
+                    {
+                        if (!EditorUtility.IsPersistent(quest)) UnityEngine.Object.DestroyImmediate(quest);
+                    }
+                }
+            }
+            if (!Application.isBatchMode)
+                Selection.activeObject = AssetDatabase.LoadAssetAtPath<QuestDefinition>(folder + "/" + KillWolvesQuestId + ".asset");
+            Debug.Log($"[QuestDemo] 已检查 {ids.Length} 个演示任务，补建 {missing.Count} 个：{folder}");
         }
 
         [MenuItem("UPandaGF/Runtime/任务系统/2. 搭建任务 UI（任务日志 + HUD）", false, 21)]
@@ -350,35 +347,63 @@ namespace UPandaGF.EditorTools
 
         // ============================== 任务资产辅助 ==============================
 
-        /// <summary>
-        /// 确保 ModuleFolder → Resources → Quests 逐级存在。
-        /// 用 EditorAssetPathUtility 逐级创建：即使 ModuleFolder 的父目录
-        /// （Assets/upanda-framework/Runtime/Game）整套都还不存在，也能一次建出来。
-        /// </summary>
-        private static void EnsureQuestFolder()
+        // 仅在源码安装缺少模板时使用默认值。文件名与 ID 保持一致，兼容原任务存档。
+        private static QuestDefinition CreateDefaultQuest(string id)
         {
-            EditorAssetPathUtility.EnsureFolder(QuestFolder);
-        }
-
-        private static QuestDefinition CreateOrLoadDefinition(string assetName)
-        {
-            // 兜底：目录被手动删掉时，这里再确认一次，避免 CreateAsset 直接失败
-            string path = EditorAssetPathUtility.EnsureFolderForAsset(QuestFolder + "/" + assetName + ".asset");
-            QuestDefinition definition = AssetDatabase.LoadAssetAtPath<QuestDefinition>(path);
-
-            if (definition == null)
+            var quest = ScriptableObject.CreateInstance<QuestDefinition>();
+            quest.questId = id;
+            switch (id)
             {
-                definition = ScriptableObject.CreateInstance<QuestDefinition>();
-                AssetDatabase.CreateAsset(definition, path);
+                case KillWolvesQuestId:
+                    quest.title = "野狼威胁";
+                    quest.description = "村外的野狼越来越多，去清掉 5 只吧。";
+                    quest.questType = QuestType.Main;
+                    quest.objectives = new List<QuestObjective>
+                    {
+                        MakeObjective(ObjectiveType.Kill, "wolf", 5, "击杀 5 只野狼")
+                    };
+                    quest.reward = MakeReward(100, 50, new string[] { "wolf_pelt" }, new int[] { 2 });
+                    break;
+                case CollectHerbsQuestId:
+                    quest.title = "给药师采药";
+                    quest.description = "采集 3 株草药，然后交给村口的长老。（本任务 autoStart，前置完成后会自动接受）";
+                    quest.questType = QuestType.Side;
+                    quest.autoStart = true;
+                    quest.prerequisites = new List<string> { KillWolvesQuestId };
+                    quest.objectives = new List<QuestObjective>
+                    {
+                        MakeObjective(ObjectiveType.Collect, "herb", 3, "采集 3 株草药"),
+                        MakeObjective(ObjectiveType.TalkToNPC, "elder", 1, "把草药交给长老")
+                    };
+                    quest.reward = MakeReward(60, 30, new string[] { "herb_potion" }, new int[] { 1 });
+                    break;
+                case ReachGateQuestId:
+                    quest.title = "探查村口";
+                    quest.description = "去村口看看情况。";
+                    quest.questType = QuestType.Side;
+                    quest.prerequisites = new List<string> { KillWolvesQuestId };
+                    quest.objectives = new List<QuestObjective>
+                    {
+                        MakeObjective(ObjectiveType.ReachLocation, "village_gate", 1, "到达村口")
+                    };
+                    quest.reward = MakeReward(20, 10, null, null);
+                    break;
+                case DailyPatrolQuestId:
+                    quest.title = "每日巡逻";
+                    quest.description = "日常任务：击杀 2 只野狼。提交后可再次接受。";
+                    quest.questType = QuestType.Daily;
+                    quest.isRepeatable = true;
+                    quest.objectives = new List<QuestObjective>
+                    {
+                        MakeObjective(ObjectiveType.Kill, "wolf", 2, "巡逻并击杀 2 只野狼")
+                    };
+                    quest.reward = MakeReward(30, 20, null, null);
+                    break;
+                default:
+                    UnityEngine.Object.DestroyImmediate(quest);
+                    throw new System.ArgumentOutOfRangeException(nameof(id));
             }
-
-            definition.questId = assetName;      // ID 固定成资产名，避免改名后存档对不上
-            return definition;
-        }
-
-        private static void SaveDefinition(QuestDefinition definition)
-        {
-            EditorUtility.SetDirty(definition);
+            return quest;
         }
 
         private static QuestObjective MakeObjective(ObjectiveType type, string targetId, int requiredAmount, string description)

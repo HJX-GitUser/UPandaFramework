@@ -19,6 +19,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         private GUIStyle boxStyle;
         private GUIStyle labelStyle;
         private IInputBackend inputBackend;
+        private TaskDataManager host;
 
         private void Awake()
         {
@@ -27,33 +28,34 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private void Start()
         {
-            if (TaskDataManager.Instance == null)
+            host = TaskDataManager.ResolveHost(this);
+            if (host == null)
             {
                 Debug.LogError("[示例] 场景中缺少 TaskDataManager，HUD 无法工作");
                 return;
             }
-            TaskDataManager.Instance.OnStepStarted += HandleStepStarted;
-            TaskDataManager.Instance.OnStepCompleted += HandleStepCompleted;
-            TaskDataManager.Instance.OnTaskCompleted += HandleTaskCompleted;
+            host.OnStepStarted += HandleStepStarted;
+            host.OnStepCompleted += HandleStepCompleted;
+            host.OnTaskCompleted += HandleTaskCompleted;
             EventCenter.Instance.AddEventListener<TaskTipsInfoEvent>(HandleTips);
         }
 
         private void OnDestroy()
         {
-            if (TaskDataManager.Instance != null)
+            if (host != null)
             {
-                TaskDataManager.Instance.OnStepStarted -= HandleStepStarted;
-                TaskDataManager.Instance.OnStepCompleted -= HandleStepCompleted;
-                TaskDataManager.Instance.OnTaskCompleted -= HandleTaskCompleted;
+                host.OnStepStarted -= HandleStepStarted;
+                host.OnStepCompleted -= HandleStepCompleted;
+                host.OnTaskCompleted -= HandleTaskCompleted;
             }
             EventCenter.Instance.RemoveEventListener<TaskTipsInfoEvent>(HandleTips);
         }
 
         private void Update()
         {
-            if (TaskDataManager.Instance == null) return;
-            if (inputBackend.Down(KeyCode.G)) TaskDataManager.Instance.OperationInstructions();
-            if (inputBackend.Down(KeyCode.K)) TaskDataManager.Instance.SkipTask();
+            if (host == null || host != TaskDataManager.Instance) return;
+            if (inputBackend.Down(KeyCode.G)) host.OperationInstructions();
+            if (inputBackend.Down(KeyCode.K)) host.SkipTask();
             if (inputBackend.Down(KeyCode.S)) SaveReplay();
         }
 
@@ -66,9 +68,9 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private void HandleStepCompleted(TaskStepData step)
         {
-            if (step == null || TaskDataManager.Instance == null) return;
+            if (step == null || host == null) return;
             // 运行状态已从配置资产移到 TaskStepRuntime（OnStepCompleted 触发时下标仍指向刚完成的步骤）
-            TaskStepRuntime rt = TaskDataManager.Instance.GetRuntime(TaskDataManager.Instance.currentStepIndex);
+            TaskStepRuntime rt = host.GetRuntime(host.currentStepIndex);
             lastEventLog = rt != null
                 ? $"步骤完成：{rt.stepID}，本步得分 {rt.score}，错误 {rt.errors} 次"
                 : $"步骤完成：{step.stepID}";
@@ -81,7 +83,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private void HandleTips(TaskTipsInfoEvent evt)
         {
-            if (evt == null) return;
+            if (evt == null || (evt.Host != null && evt.Host != host)) return;
             ShowTips(evt.info);
         }
 
@@ -92,12 +94,13 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         }
 
         /// <summary>
-        /// P2：保存动作级回放日志（走 TaskDataManager.SaveReplayLog，默认落到 StreamingAssets）。
+        /// 保存动作日志并等待平台持久化完成。
         /// 保存后可用菜单「UPandaGF/交互任务评分系统/回放复盘查看器」载入复盘。
         /// </summary>
-        private void SaveReplay()
+        private async void SaveReplay()
         {
-            string path = TaskDataManager.Instance.SaveReplayLog();
+            string path = await host.SaveReplayLogAsync();
+            if (this == null) return;
             if (string.IsNullOrEmpty(path))
             {
                 ShowTips("回放日志保存失败（没有日志或写入被拒）");
@@ -115,7 +118,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, richText = true, wordWrap = true };
             }
 
-            var mgr = TaskDataManager.Instance;
+            var mgr = host;
             StringBuilder sb = new StringBuilder();
             if (mgr == null)
             {
@@ -142,7 +145,8 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             }
             sb.AppendLine("-----------------------------");
             sb.AppendLine("左键点击方块完成操作");
-            sb.AppendLine("G = 步骤引导   K = 跳过当前步骤   S = 保存回放日志");
+            if (host != null && host == TaskDataManager.Instance)
+                sb.AppendLine("G = 步骤引导   K = 跳过当前步骤   S = 保存回放日志");
             if (!string.IsNullOrEmpty(lastEventLog)) sb.AppendLine("事件：" + lastEventLog);
             if (Time.time < tipsHideTime) sb.AppendLine("提示：" + tipsText);
 
@@ -152,13 +156,13 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private static int CountTotal(TaskDataManager mgr)
         {
-            TaskStepBase[] steps = mgr.GetComponentsInChildren<TaskStepBase>();
+            TaskStepBase[] steps = mgr.taskStates;
             return steps == null ? 0 : steps.Length;
         }
 
         private static int CountCompleted(TaskDataManager mgr)
         {
-            TaskStepBase[] steps = mgr.GetComponentsInChildren<TaskStepBase>();
+            TaskStepBase[] steps = mgr.taskStates;
             if (steps == null) return 0;
             int n = 0;
             foreach (var s in steps)

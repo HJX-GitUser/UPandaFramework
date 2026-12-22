@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -38,8 +39,33 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
     public class TaskDataManager : MonoBehaviour, ITaskHost
     {
-        private static TaskDataManager instance;
-        public static TaskDataManager Instance => instance;
+        private static readonly List<TaskDataManager> hosts = new List<TaskDataManager>();
+        public static TaskDataManager Instance => hosts.Count == 1 ? hosts[0] : null;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetHosts() => hosts.Clear();
+
+        public static TaskDataManager ResolveHost(Component source)
+        {
+            if (source == null) return null;
+            TaskDataManager parent = source.GetComponentInParent<TaskDataManager>(true);
+            if (parent != null) return parent;
+
+            TaskDataManager match = null;
+            foreach (var candidate in FindObjectsOfType<TaskDataManager>(!Application.isPlaying))
+            {
+                if (candidate.gameObject.scene != source.gameObject.scene) continue;
+                if (match != null) return null;
+                match = candidate;
+            }
+            return match;
+        }
+
+        public TaskStepBase[] GetOwnedSteps(bool includeInactive = false)
+        {
+            TaskStepBase[] steps = GetComponentsInChildren<TaskStepBase>(includeInactive);
+            return Array.FindAll(steps, step => step.GetComponentInParent<TaskDataManager>(true) == this);
+        }
 
         //[Header("任务设置")]
         public TaskConfig taskSteps;
@@ -76,7 +102,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         {
             get
             {
-                if (taskStates == null || taskStates.Length == 0) taskStates = GetComponentsInChildren<TaskStepBase>();
+                if (taskStates == null || taskStates.Length == 0) taskStates = GetOwnedSteps();
                 return taskStates.Length == 0 ? null : taskStates[Mathf.Clamp(currentStepIndex, 0, taskStates.Length - 1)].GetData;   // 修复：无步骤时返回 null（原写法空数组会越界）
             }
         }
@@ -95,7 +121,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         //public UnityAction<float> OnScoreUpdated;
         private void Awake()
         {
-            instance = this;
+            hosts.Add(this);
         }
         private void Start()
         {
@@ -113,11 +139,19 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             }
             operationRecords = new Dictionary<string, List<OperationRecord>>();
             // 修复：每次初始化都视为“重新开始”，进度复位见下方 progress.Init（各步骤状态在 TaskStepBase.Init 内复位）
-            if (taskStates == null || taskStates.Length == 0) taskStates = GetComponentsInChildren<TaskStepBase>();
-            if (taskSteps.stepsConfig.Length != taskStates.Length)
+            if (taskStates == null || taskStates.Length == 0) taskStates = GetOwnedSteps();
+            if (taskSteps.stepsConfig == null || taskSteps.stepsConfig.Length != taskStates.Length)
             {
                 Debug.LogError("任务配置异常！配置数量不等");
                 return;
+            }
+            foreach (TaskStepBase step in taskStates)
+            {
+                if (step != null && step.GetComponentInParent<TaskDataManager>(true) is TaskDataManager owner && owner != this)
+                {
+                    Debug.LogError($"步骤 {step.name} 属于另一个任务宿主，已取消初始化。", step);
+                    return;
+                }
             }
             SortStepsByOrder();   // P2：按 TaskStepData.order 稳定排序（order 全为 0 时保持节点层级顺序，兼容旧数据）
             progress.Init(taskStates.Length);   // 进度复位（原 totalScore / currentStepIndex 已并入 TaskProgress）
@@ -159,6 +193,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         /// <param name="arg"></param>
         public void OperationCheck(TaskEntityBase arg)
         {
+            if (arg == null || arg.Host != this) return;
             //Debug.Log($"TaskDataManager_OperationCheck {currentStepIndex}:{taskStates.Length}");
             if (taskStates == null || taskStates.Length == 0)   // 修复：任务未成功初始化时忽略本次操作检查
             {
@@ -168,7 +203,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             if (currentStepIndex >= taskStates.Length)
             {
                 Debug.Log("所有任务都已完成");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("所有任务都已完成"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("所有任务都已完成", this));
                 return;
             }
             taskStates[currentStepIndex].OperationCheck(arg);
@@ -184,7 +219,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             else
             {
                 Debug.Log("步骤已全部完成");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤已全部完成"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤已全部完成", this));
             }
         }
 
@@ -200,7 +235,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             else
             {
                 Debug.Log("任务已全部完成");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("任务已全部完成"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("任务已全部完成", this));
             }
         }
 
@@ -210,7 +245,8 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         /// <param name="step"></param>
         public void CompleteStep(TaskStepBase step)
         {
-            if (step == null || step.Runtime == null) return;
+            if (step == null || step.Runtime == null || !progress.HasStep(currentStepIndex)
+                || taskStates[currentStepIndex] != step) return;
             TaskStepRuntime rt = step.Runtime;
             if (!rt.isSkip) progress.AddScore(rt.score);   // 跳过的步骤不计入总分
             RecordOperation("Step_Complete", true, $"完成步骤 {rt.stepID}, 得分: {rt.score}");
@@ -237,7 +273,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             {
                 // 任务完成（progress.currentIndex == stepCount 作为“全部完成”哨兵）
                 Debug.Log("任务全部完成");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("任务已全部完成"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("任务已全部完成", this));
                 if (Replay != null)
                 {
                     Replay.totalScore = progress.totalScore;
@@ -297,27 +333,67 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             return null;
         }
 
-        /// <summary>
-        /// P2：把回放日志写成 JSON（默认落到 StreamingAssets，文件名可指定）。
-        /// 返回写入的完整路径；没有日志或写失败返回 null。
-        /// </summary>
+        public static string ReplayDirectory => Path.Combine(Application.persistentDataPath, "ScoringLogs");
+
+        private static bool ValidFileName(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName) || fileName.EndsWith(".") || fileName.EndsWith(" ")) return false;
+            foreach (char character in fileName)
+                if (char.IsControl(character) || "<>:\"/\\|?*".IndexOf(character) >= 0) return false;
+            string stem = fileName.Split('.')[0].TrimEnd().ToUpperInvariant();
+            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return false;
+            return !(stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && char.IsDigit(stem[3]));
+        }
+
+        /// <summary>把本轮动作日志保存到持久化目录。传入单个文件名，写入失败返回 null。</summary>
         public string SaveReplayLog(string fileName = null)
         {
-            if (Replay == null) return null;
+            if (Replay == null || string.IsNullOrEmpty(Application.persistentDataPath)) return null;
+            if (string.IsNullOrEmpty(fileName))
+                fileName = $"replay_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.json";
+            if (!ValidFileName(fileName)) return null;
             Replay.totalScore = progress.totalScore;
             Replay.stepCount = progress.stepCount;
-            if (string.IsNullOrEmpty(fileName))
-                fileName = "replay_" + (taskSteps != null ? taskSteps.name : name) + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".json";
-            string path = Path.Combine(Application.streamingAssetsPath, fileName);
+            string temp = null;
             try
             {
-                File.WriteAllText(path, JsonUtility.ToJson(Replay, true));
+                string directory = ReplayDirectory;
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, fileName);
+                temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(temp, JsonUtility.ToJson(Replay, true));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
                 Debug.Log("[交互任务] 回放日志已保存：" + path);
                 return path;
             }
             catch (Exception e)
             {
                 Debug.LogError("[交互任务] 回放日志保存失败：" + e.Message);
+                return null;
+            }
+            finally
+            {
+                if (temp != null && File.Exists(temp))
+                {
+                    try { File.Delete(temp); }
+                    catch (Exception error) { Debug.LogWarning("[交互任务] 日志临时文件清理失败：" + error.Message); }
+                }
+            }
+        }
+
+        public async Task<string> SaveReplayLogAsync(string fileName = null)
+        {
+            string path = SaveReplayLog(fileName);
+            if (path == null) return null;
+            try
+            {
+                await PlatformStorage.FlushAsync();
+                return path;
+            }
+            catch (Exception error)
+            {
+                Debug.LogError("[交互任务] 回放日志持久化失败：" + error.Message);
                 return null;
             }
         }
@@ -367,8 +443,8 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         private void OnDestroy()
         {
-            // 修复：仅在确实注册过实体时才清空，避免销毁阶段无谓创建单例
-            if (TaskEntityManager.HasRegistered) TaskEntityManager.Instance.Clear();
+            hosts.Remove(this);
+            if (TaskEntityManager.HasRegistered) TaskEntityManager.Instance.Clear(this);
         }
 
 #if UNITY_EDITOR
@@ -405,8 +481,11 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     public class TaskTipsInfoEvent : EventArgBase
     {
         public string info;
-        public TaskTipsInfoEvent(string arg)
+        public TaskDataManager Host { get; }
+        public TaskTipsInfoEvent(string arg) : this(arg, null) { }
+        public TaskTipsInfoEvent(string arg, TaskDataManager host)
         {
+            Host = host;
             info = arg;
         }
     }

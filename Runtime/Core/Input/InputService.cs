@@ -1,4 +1,4 @@
-/* ==========================================================================================
+﻿/* ==========================================================================================
  * InputService —— 动作映射 + 上下文栈 + 运行时改键
  *
  * 【职责】
@@ -31,7 +31,7 @@ namespace UPandaGF
     /// 同时维护一份按注册顺序的绑定快照，供 <see cref="GetBindings"/> 与设置 UI 使用。</para>
     /// <para>非线程安全：仅在 Unity 主线程使用。</para>
     /// </summary>
-    public sealed class InputService : IInputService, IDisposable
+    public sealed partial class InputService : IInputService, IDisposable
     {
         /// <summary>上下文栈里的一项：Name 是上下文名，Block 表示“到此为止，不继续往下找”。</summary>
         private sealed class Context { public string Name; public bool Block; }
@@ -79,6 +79,7 @@ namespace UPandaGF
                 throw new ArgumentException("输入动作和上下文不能为空。");
 
             var copy = binding.Clone();
+            ResetVirtual(copy.context, copy.action);
             if (!bindingsByContext.TryGetValue(copy.context, out var actions))
             {
                 actions = new Dictionary<string, InputBinding>(StringComparer.Ordinal);
@@ -103,6 +104,7 @@ namespace UPandaGF
             if (!bindingsByContext.TryGetValue(context, out var actions) || !actions.TryGetValue(action, out var binding)) return false;
 
             actions.Remove(action);
+            ResetVirtual(context, action);
             orderedBindings.Remove(binding);
             if (actions.Count == 0) bindingsByContext.Remove(context);
             RaiseBindingsChanged();
@@ -158,6 +160,8 @@ namespace UPandaGF
         {
             if (disposed) throw new ObjectDisposedException(nameof(InputService));
             if (defaultBindings.Count == 0) return false;
+            if (virtualControls != null)
+                foreach (var control in virtualControls) control.Reset();
             bindingsByContext.Clear();
             orderedBindings.Clear();
             for (int i = 0; i < defaultBindings.Count; i++) BindInternal(defaultBindings[i]);
@@ -199,7 +203,12 @@ namespace UPandaGF
         /// </summary>
         private bool Allowed(string context)
         {
-            if (disposed || (context == InputContexts.Gameplay && pause != null && pause.IsPaused)) return false;
+            if (disposed) return false;
+            if (context == InputContexts.Gameplay && pause != null && pause.IsPaused)
+            {
+                ResetVirtual(context);
+                return false;
+            }
             for (int i = contexts.Count - 1; i >= 0; i--)
             {
                 if (contexts[i].Name == context) return true;
@@ -210,27 +219,54 @@ namespace UPandaGF
         /// <summary>找到可用绑定；上下文被屏蔽或未注册时返回 null（调用方都当 0/false 处理）。</summary>
         private InputBinding Find(string action, string context)
         {
-            if (!Allowed(context)) return null;
+            return Allowed(context) ? Lookup(action, context) : null;
+        }
+        private InputBinding Lookup(string action, string context)
+        {
             return bindingsByContext.TryGetValue(context, out var actions) && actions.TryGetValue(action, out var binding)
                 ? binding
                 : null;
         }
         /// <summary>读轴值：有 axis 用轴；否则 positive/negative 相减得到 -1/0/1。</summary>
         public float GetAxis(string action, string context = InputContexts.Gameplay)
+            => GetAxisOrDefault(action, null, context);
+
+        public float GetAxisOrDefault(string action, string defaultAxis, string context = InputContexts.Gameplay)
         {
-            var binding = Find(action, context); if (binding == null) return 0;
-            if (!string.IsNullOrEmpty(binding.axis)) return backend.Axis(binding.axis);
-            return (binding.positive != KeyCode.None && backend.Held(binding.positive) ? 1 : 0) - (binding.negative != KeyCode.None && backend.Held(binding.negative) ? 1 : 0);
+            if (!Allowed(context)) return 0f;
+            var binding = Lookup(action, context);
+            if (binding == null) return string.IsNullOrWhiteSpace(defaultAxis) ? 0f : backend.Axis(defaultAxis);
+            float physical = !string.IsNullOrEmpty(binding.axis) ? backend.Axis(binding.axis)
+                : (binding.positive != KeyCode.None && backend.Held(binding.positive) ? 1 : 0)
+                - (binding.negative != KeyCode.None && backend.Held(binding.negative) ? 1 : 0);
+            if (virtualControls == null) return physical;
+            float touch = ReadVirtual(binding).Value;
+            return Mathf.Abs(touch) > Mathf.Abs(physical) ? touch : physical;
         }
         /// <summary>按键是否按住（只看 positive）。</summary>
         public bool GetButton(string action, string context = InputContexts.Gameplay)
-        { var b = Find(action, context); return b != null && b.positive != KeyCode.None && backend.Held(b.positive); }
+        {
+            var binding = Find(action, context);
+            if (binding == null || binding.positive == KeyCode.None) return false;
+            return ReadVirtual(binding).Pressed || backend.Held(binding.positive);
+        }
         /// <summary>按键是否在本帧按下（只看 positive）。</summary>
         public bool GetButtonDown(string action, string context = InputContexts.Gameplay)
-        { var b = Find(action, context); return b != null && b.positive != KeyCode.None && backend.Down(b.positive); }
+        {
+            var binding = Find(action, context);
+            if (binding == null || binding.positive == KeyCode.None) return false;
+            var touch = ReadVirtual(binding);
+            return !touch.WasPressed && (backend.Down(binding.positive)
+                || (touch.Down && !backend.Held(binding.positive) && !backend.Up(binding.positive)));
+        }
         /// <summary>按键是否在本帧松开（只看 positive）。</summary>
         public bool GetButtonUp(string action, string context = InputContexts.Gameplay)
-        { var b = Find(action, context); return b != null && b.positive != KeyCode.None && backend.Up(b.positive); }
+        {
+            var binding = Find(action, context);
+            if (binding == null || binding.positive == KeyCode.None) return false;
+            var touch = ReadVirtual(binding);
+            return !touch.Pressed && (backend.Up(binding.positive) || (touch.Up && !backend.Held(binding.positive)));
+        }
         /// <summary>
         /// 压入一个输入上下文，返回出栈凭据（Dispose 即弹出）。
         /// <para>blockLower=true：从此往下屏蔽更低优先级的上下文（典型：打开 UI 后屏蔽 Gameplay）。</para>
@@ -240,7 +276,14 @@ namespace UPandaGF
             if (disposed) throw new ObjectDisposedException(nameof(InputService));
             if (string.IsNullOrWhiteSpace(context)) throw new ArgumentException("输入上下文不能为空。");
             var entry = new Context { Name = context, Block = blockLower }; contexts.Add(entry);
-            return new DisposableAction(() => contexts.Remove(entry));
+            if (blockLower && virtualControls != null)
+                foreach (var control in virtualControls)
+                    if (control.Context != context) control.Reset();
+            return new DisposableAction(() =>
+            {
+                contexts.Remove(entry);
+                if (virtualControls != null && !Allowed(context)) ResetVirtual(context);
+            });
         }
         /// <summary>
         /// 释放：清空上下文与绑定。
@@ -251,6 +294,7 @@ namespace UPandaGF
         public void Dispose()
         {
             if (disposed) return;
+            ReleaseVirtual();
             disposed = true; contexts.Clear(); bindingsByContext.Clear(); orderedBindings.Clear(); defaultBindings.Clear();
             BindingsChanged = null;
         }

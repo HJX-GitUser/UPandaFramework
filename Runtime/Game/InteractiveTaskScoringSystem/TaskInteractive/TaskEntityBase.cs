@@ -26,14 +26,34 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     public abstract class TaskEntityBase : MonoBehaviour, InteractiveTrigger
     {
         public string[] StepIDGroup;
+        [SerializeField, Tooltip("跨层级实体可显式指定宿主。留空时使用最近的父级宿主，或同场景唯一宿主。")]
+        private TaskDataManager host;
+        public TaskDataManager Host => ReferenceEquals(host, null) ? TaskDataManager.ResolveHost(this) : host;
 
         protected float outlineWidth = 4;
 
 
         protected virtual void Awake()
         {
-            TaskEntityManager.Instance.Register(this);
+            host = Host;
+            if (host != null) TaskEntityManager.Instance.Register(this);
+            else Debug.LogWarning($"交互实体 {name} 找不到唯一的评分宿主，请显式绑定。", this);
             // 修复：不再自动挂载示例触发器，请显式挂载 TaskTriggerExample（或自行实现 InteractiveTrigger 触发器）
+        }
+
+        public void BindHost(TaskDataManager owner)
+        {
+            if (Application.isPlaying && host != null && TaskEntityManager.HasRegistered)
+                TaskEntityManager.Instance.Unregister(host, this);
+            host = owner;
+            if (Application.isPlaying && host != null && gameObject.activeInHierarchy)
+                TaskEntityManager.Instance.Register(this);
+        }
+
+        protected virtual void OnDestroy()
+        {
+            if (host != null && TaskEntityManager.HasRegistered)
+                TaskEntityManager.Instance.Unregister(host, this);
         }
 
 
@@ -69,7 +89,6 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         public virtual void OnSelect()
         {
             //Debug.Log($"{id} OnSelect");
-            ITaskHost host = TaskDataManager.Instance;   // 通过接口访问任务宿主（便于替换/测试/多实例）
             if (host == null)
             {
                 Debug.LogError("场景中缺少 TaskDataManager，无法进行任务检查");

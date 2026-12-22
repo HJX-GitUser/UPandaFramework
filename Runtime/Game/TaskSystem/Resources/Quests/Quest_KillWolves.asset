@@ -9,7 +9,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 0}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: edb8131bbc4332a4ca56cc829153bda6, type: 3}
+  m_Script: {fileID: 11500000, guid: b160c0b5d57dfc34ab3bfbca2623a0bf, type: 3}
   m_Name: Quest_KillWolves
   m_EditorClassIdentifier: 
   questId: Quest_KillWolves

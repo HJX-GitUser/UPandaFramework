@@ -34,7 +34,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 }
                 else
                 {
-                    EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("操作错误!!!"));
+                    EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("操作错误!!!", taskStep.Host));
                     taskStep.AddErroTimes();
                 }
             }

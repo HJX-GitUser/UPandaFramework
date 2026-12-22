@@ -46,7 +46,6 @@ public class CameraModeManager : MonoBehaviour
     private CameraMode mode = CameraMode.ThirdPerson;
     private float orbitYaw;
     private float orbitPitchCurrent;
-    private IInputBackend inputBackend;
 
     // 平滑过渡状态
     private bool transitioning;
@@ -56,7 +55,6 @@ public class CameraModeManager : MonoBehaviour
 
     void Awake()
     {
-        inputBackend = InputBackendFactory.Create();
         // 自动查找相机与输入
         if (cameraTransform == null)
         {
@@ -104,7 +102,7 @@ public class CameraModeManager : MonoBehaviour
     /// <summary>读取输入并切换视角</summary>
     private void HandleCameraSwitch()
     {
-        if (input == null) return;
+        if (input == null || !input.isActiveAndEnabled) return;
 
         int direct = input.DirectCamera;
         if (direct >= 0 && direct <= 2)
@@ -161,8 +159,10 @@ public class CameraModeManager : MonoBehaviour
     /// <summary>环绕视角的鼠标输入</summary>
     private void UpdateOrbitInput()
     {
-        orbitYaw += inputBackend.Axis("Mouse X") * orbitMouseSensitivity;
-        orbitPitchCurrent -= inputBackend.Axis("Mouse Y") * orbitMouseSensitivity;
+        if (input == null) return;
+        Vector2 delta = input.ReadOrbit();
+        orbitYaw += delta.x * orbitMouseSensitivity;
+        orbitPitchCurrent -= delta.y * orbitMouseSensitivity;
         orbitPitchCurrent = Mathf.Clamp(orbitPitchCurrent, orbitMinPitch, orbitMaxPitch);
     }
 }

@@ -7,7 +7,8 @@
     [string]$PackagePath = '',
     [int]$TimeoutSeconds = 1800,
     [int]$MinTotal = 0,
-    [switch]$SkipWarmup
+    [switch]$SkipWarmup,
+    [switch]$Graphics
 )
 
 # 运行 Unity EditMode/PlayMode 测试并做结果判定：
@@ -22,7 +23,7 @@ if ($PackagePath) {
     if (-not $SkipWarmup) {
         Write-Host '预热编译（同步后的第一次导入）...'
         $warmLog = if ([string]::IsNullOrEmpty($LogPath)) { Join-Path (Get-Location) 'test-results/warmup.log' } else { "$LogPath.warmup.log" }
-        $warmExit = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $warmLog -Arguments @('-quit') -TimeoutSeconds 900
+        $warmExit = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $warmLog -Arguments @('-quit') -TimeoutSeconds 900 -Graphics:$Graphics
         if ($warmExit -ne 0) { exit $warmExit }
     }
 }
@@ -40,7 +41,7 @@ if ([string]::IsNullOrEmpty($UnityPath) -or -not (Test-Path $UnityPath)) {
 }
 
 $exitCode = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $logFull `
-    -Arguments @('-runTests', '-testPlatform', $TestPlatform, '-testResults', $resultsFull) -TimeoutSeconds $TimeoutSeconds
+    -Arguments @('-runTests', '-testPlatform', $TestPlatform, '-testResults', $resultsFull) -TimeoutSeconds $TimeoutSeconds -Graphics:$Graphics
 
 if (Test-Path $logFull) {
     $compileErrors = Select-String -Path $logFull -Pattern 'error CS' -ErrorAction SilentlyContinue
@@ -50,6 +51,6 @@ if (Test-Path $logFull) {
     }
 }
 
-& (Join-Path $PSScriptRoot 'check-test-results.ps1') -Path $resultsFull -MinTotal $MinTotal
 if ($exitCode -ne 0) { exit $exitCode }
+& (Join-Path $PSScriptRoot 'check-test-results.ps1') -Path $resultsFull -MinTotal $MinTotal
 exit $LASTEXITCODE

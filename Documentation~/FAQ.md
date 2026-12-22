@@ -500,8 +500,8 @@ services.Input.Unbind("Jump", InputContexts.Gameplay);
 - 轴：`Vertical`（W/S + 方向键 + 左摇杆 Y）、`Horizontal`（A/D + 方向键 + 左摇杆 X）、`Mouse X/Y`、`Mouse ScrollWheel`。
 - 键盘：字母/数字/小键盘/标点/F1–F12/方向键/修饰键/Insert/CapsLock/NumLock/ScrollLock/Print/Pause/Menu 等。
 - 鼠标：左/右/中键 + `Mouse3`（后退）/`Mouse4`（前进）；`Mouse5/6` 不支持并告警。
-- 手柄：`KeyCode.JoystickButton0–15` 映射到 A/B/X/Y、LB/RB、Back/Start、L3/R3、Dpad、LT/RT（框架约定顺序）；其他玩家槽位 `JoystickButtonN` 暂不支持。
-- 未映射的轴/按键只会警告一次并返回 0/false。完整的支持矩阵与已知限制见 `Documentation~/RELEASE-NOTES-0.8.2.md`。
+- `KeyCode.JoystickButton0–15` 映射到 A/B/X/Y、LB/RB、Back/Start、L3/R3、Dpad、LT/RT。使用 `SelectedGamepadId` 指定设备，`GamepadOnly` 隔离键鼠，`WatchGamepads` 监听设备增删。未提供 `Joystick1..8ButtonN` 槽位键映射。
+- `InputGesture` 支持组合键和长短按，`VirtualInputControl` 接入 uGUI 指针。配置和限制见[输入说明](../Runtime/Core/Input/README.md)。
 
 ### Q6.9 暂停为什么会泄漏？
 
@@ -573,7 +573,7 @@ Unity Test Runner 选择 EditMode/PlayMode；完整测试适合隔离宿主，�
 
 ### Q8.2 当前测试基线是多少？
 
-以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 154、414 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
+以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 167、446 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
 
 ### Q8.3 构建 Player 前必须做什么？
 

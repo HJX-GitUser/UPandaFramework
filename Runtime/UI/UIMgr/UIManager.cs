@@ -585,7 +585,7 @@ namespace UPandaGF
         /// <summary>确保场景中有可用的 EventSystem；默认输入模块按当前 Input Handling 选择。</summary>
         private void EnsureEventSystem()
         {
-            if (uiEventSystem != null)
+            if (uiEventSystem != null && uiEventSystem.isActiveAndEnabled)
             {
                 EnsureInputModule(uiEventSystem);
                 return;
@@ -599,7 +599,7 @@ namespace UPandaGF
                     if (!warnedMissingEventSystem && log != null)
                     {
                         warnedMissingEventSystem = true;
-                        log.Warning("[UIManager] 已关闭自动创建 EventSystem，但场景中未找到 EventSystem；UI 点击和焦点导航将不可用。");
+                        log.Warning("[UIManager] 已关闭自动创建 EventSystem，但场景中未找到可用的 EventSystem；UI 点击和焦点导航将不可用。");
                     }
                     uiEventSystem = null;
                     return;
@@ -614,11 +614,6 @@ namespace UPandaGF
             }
             else
             {
-                if (!found.gameObject.activeSelf)
-                {
-                    log.Warning("[UIManager] 找到未激活的 EventSystem，已激活：" + found.name);
-                    found.gameObject.SetActive(true);
-                }
                 EnsureInputModule(found);
             }
 
@@ -627,11 +622,14 @@ namespace UPandaGF
 
         private static EventSystem FindEventSystem()
         {
-            EventSystem[] all = Resources.FindObjectsOfTypeAll<EventSystem>();
-            for (int i = 0; i < all.Length; i++)
+            // activeSelf 无法反映父节点停用或组件被禁用。不要激活宿主有意关闭的输入链路。
+            EventSystem current = EventSystem.current;
+            if (current != null && current.isActiveAndEnabled) return current;
+
+            // 编辑器 Reset 或场景初始化期间，当前事件系统可能尚未登记。
+            foreach (EventSystem candidate in UnityEngine.Object.FindObjectsOfType<EventSystem>())
             {
-                EventSystem candidate = all[i];
-                if (candidate != null && candidate.gameObject.scene.IsValid()) return candidate;
+                if (candidate.isActiveAndEnabled) return candidate;
             }
             return null;
         }

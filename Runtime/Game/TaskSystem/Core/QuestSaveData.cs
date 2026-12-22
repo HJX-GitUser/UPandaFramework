@@ -20,6 +20,8 @@ namespace UPandaGF.Gameplay.Tasks
         public bool isTracked;
         public int acceptedOrder;
         public int completionCount;
+        public string pendingRewardPlan;
+        public int nextRewardStep;
         public List<QuestObjectiveSaveRecord> objectives = new List<QuestObjectiveSaveRecord>();
     }
 
@@ -31,7 +33,7 @@ namespace UPandaGF.Gameplay.Tasks
     public class QuestSaveData
     {
         /// <summary>存档格式版本，将来结构变化时用于兼容旧档。</summary>
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = 2;
 
         public int version = CurrentVersion;
         public string savedAt = "";

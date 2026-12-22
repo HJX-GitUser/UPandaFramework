@@ -2,7 +2,9 @@
 
 Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行时提供场景、资源、热更、UI、音频、存档、输入、HTTP、对象池、日志、系统设置、本地多语言和帧调度，`Runtime/Game` 提供可选玩法组件，`Editor` 提供打包与内容工具。以源码方式导入时，请一并保留 `.meta`，以便 Unity 恢复脚本、场景、预制体和材质引用。
 
-**0.9.4 开发工具**　在 Unity 打开 `UPandaGF → 框架 → 运行总览`，播放时查看启动步骤、资源引用、场景作用域、计时器和面板池。独立 UI 场景也可以直接查看。参见[脚本模板与运行总览](Editor/README.md)和[面板池回收](Runtime/UI/UIMgr/README.md#面板池与诊断)。
+**0.9.8**　新增[帧性能采样](Runtime/Diagnostics/README.md)、[组合键和虚拟摇杆](Runtime/Core/Input/README.md)，完善[任务发奖重试](Runtime/Game/TaskSystem/README.md)和[交互评分宿主隔离](Runtime/Game/InteractiveTaskScoringSystem/ReadMe.md)。升级前请备份任务存档，并检查旧演示任务副本和评分实体绑定。
+
+**开发工具**　在 Unity 打开 `UPandaGF → 框架 → 运行总览`，播放时查看启动步骤、资源引用、场景作用域、计时器和面板池。独立 UI 场景也可以直接查看。参见[脚本模板与运行总览](Editor/README.md)和[面板池回收](Runtime/UI/UIMgr/README.md#面板池与诊断)。
 
 安装方式二选一：
 
@@ -15,9 +17,9 @@ Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行�
 
 同一个项目只保留一种安装方式。UPM 项目需要运行包内测试时，在宿主 `Packages/manifest.json` 的顶层 `testables` 数组中加入 `com.upanda.framework`，保留已有条目。设置面板菜单会定位包内资源。源码项目可用该菜单在当前框架目录重新生成。详见[两种安装方式的验证](Tools/ci/README.md#验证两种安装方式)。
 
-最低版本为 **Unity 2021.3 LTS**。0.9.4 在 2021.3.45f2c1 验证了完整的框架回归与太空场景双入口，在 2022.3.53f1c1 空白工程验证了 EditMode 和部分 PlayMode。
+最低版本为 **Unity 2021.3 LTS**。框架使用 Unity 2021.3.45f2c1 与 2022.3.53f1c1 做本地验证。输入后端、安装方式和平台覆盖范围见[测试说明](Tests/README.md)。
 
-[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.4 升级检查](Documentation~/MIGRATION-0.9.md)
+[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.8 升级检查](Documentation~/MIGRATION-0.9.md)
 
 > 历史验证报告保存在框架仓库外，随包提供[测试说明和验证范围](Tests/README.md)。
 
@@ -108,7 +110,7 @@ public static class AppEntry
 
 - 在 Unity Test Runner 中运行 EditMode 与 PlayMode。部分 fixture 会临时创建资源、AB 或修改构建场景，完整测试适合在隔离宿主运行。 [测试入口](Tests/README.md)
 - CI 脚本在 `Tools/ci/`：EditMode/PlayMode、结果 XML 校验（通过数须达到基线，失败、全跳过或不确定结果均拦截）与三平台构建；GitHub Actions 工作流见 `.github/workflows/ci.yml`。 [CI 说明](Tools/ci/README.md)
-- [0.9.4 验证范围](Tests/README.md#历史与发布验证)记录了两种安装方式、太空场景双入口和各平台的检查结果。Android 已完成 APK 构建和签名检查，仍需真机验收。
+- [分版本验证记录](Tests/README.md#历史与发布验证)列出各版安装方式、场景回归与跨平台检查范围。Android 仍需目标设备验收。
 - C# 与 Markdown 文件遵循仓库的编码和行尾配置。新增 Unity 资源或移动资源时保留正确的 `.meta`。运行时调用 UnityEditor API 要处于编辑器编译条件内。 [源码格式](.editorconfig)
 
 框架原创部分采用 MIT 许可。随仓库提供的第三方代码、库和资产遵循各自的许可。 [LICENSE](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

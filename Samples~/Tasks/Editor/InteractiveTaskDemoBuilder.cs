@@ -1,4 +1,4 @@
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -84,6 +84,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 go.name = names[i];
                 go.transform.position = positions[i];
                 DemoInteractiveEntity entity = go.GetComponent<DemoInteractiveEntity>();
+                entity.BindHost(manager);
                 entity.StepIDGroup = new[] { ids[i] };   // 该实体负责的操作ID
             }
 
@@ -146,7 +147,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 opGo.transform.SetParent(groupGo.transform, false);
                 OperationCheckBase op = opGo.AddComponent<OperationCheckBase>();
                 op.OperatingStepID = operationIDs[i];
-                // TargetEntity 留空：运行时由 OperationCheckBase.Start() 通过 TaskEntityManager 自动查找
+                // 叶操作按所属评分宿主和操作 ID 查找实体。
             }
         }
 

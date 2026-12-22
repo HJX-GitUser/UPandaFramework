@@ -38,6 +38,10 @@ UPM 模式把相对 `Packages/manifest.json` 的 `file:../../framework` 加入 d
 | `validate-ui-panels.ps1` / `.sh` | 调 `UPandaGF.GFEditor.UIPanelValidator.ValidateForCI` 校验 UI 面板配置；失败返回非 0。 |
 | `build-player.ps1` / `.sh` | 调 `FrameworkBuildPipeline.BuildFromCommandLine`，按目标校验产物是否存在。 |
 
+本地 Bash 测试默认总时限为 1800 秒，可设置 `UNITY_TIMEOUT_SECONDS`。完整 NUnit XML 写入后另有最多 60 秒退出时间，可用 `UNITY_EXIT_SECONDS` 缩短至 1–60 秒，始终受总时限约束。超时返回 124。`running` 表示仍在等待完整报告，`after-report` 表示报告已完成但进程没有及时退出。
+
+Windows 的 `run-tests.ps1` 支持 `-Graphics`，使用 Direct3D 11 复核无图形运行的问题。`invoke-unity.ps1` 在超时时尝试把阶段、进程 CPU 时间、内存与线程状态写到 `<日志路径>.timeout.json`。复跑使用新的输出路径，保留第一次失败的报告。Actions 使用 GameCI，执行时间由工作流控制。
+
 PowerShell 脚本执行策略受限时，用 `powershell -ExecutionPolicy Bypass -File ...` 运行。
 
 带 `-PackagePath` 时，`run-tests.ps1` / `build-player.ps1` 会在同步后先做一次 `-quit` 预热编译（`-SkipWarmup` 可关闭），避免 Unity 增量导入时序导致首轮编译漏文件。`invoke-unity.ps1` 会为含空格的工程/结果路径加引号，因此 `Framework Validation` 这类带空格的工程也可以直接批处理。
@@ -125,7 +129,7 @@ bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
 工作流行为：
 
 1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用。另检查非示例运行时程序集对玩法、示例和相机适配器的反向依赖，Cinemachine 由适配器引用）；
-2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业同时把 Samples~ 复制到一次性宿主的 Assets 中检查编译。只统计指定的框架程序集，EditMode 至少 154 项通过，PlayMode 至少 414 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时充当 UI 面板配置门禁；
+2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业一并编译示例。只统计指定的框架程序集，EditMode 至少 167 项通过，PlayMode 至少 446 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时检查 UI 面板配置。
 3. 使用源码模式对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
 4. 测试 XML 与构建日志作为 artifact 上传；
 5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。

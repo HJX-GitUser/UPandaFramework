@@ -14,7 +14,7 @@
 
 - 车轮数组按 Inspector 引用使用。未赋值或轮子与模型顺序错误时，物理或视觉行为会失败。
 - 相机没收到输入引用时可能搜索场景中的其他 VehicleInput。多车场景需要明确绑定车体和输入。
-- 环绕模式的鼠标轴通过 `InputBackendFactory.Create()` 的后端读取（0.8.2 起），新旧输入工程都可用，但仍绕过 `IInputService` 的动作上下文与暂停屏蔽；需要暂停时屏蔽环绕输入的项目应改为经 `IInputService` 读取。
+- 环绕相机通过车辆的 `VehicleInput` 读取 `CameraOrbitX` 和 `CameraOrbitY`。默认 `InputService` 在没有对应动作时沿用 `Mouse X` 和 `Mouse Y`。暂停服务或阻断 Gameplay 的菜单会屏蔽这两条轴。停用车辆输入组件时，车辆和相机都停止接收输入。自定义 `IInputService` 实现需自行提供两个动作。
 - 前后最高速度字段限制对应方向继续施加驱动扭矩，外力和坡度仍可使车体超过该值。
 
 用 `UPandaGF → Runtime → VehicleSystem → 创建驾驶示例场景（新建场景）` 生成驾驶场景。生成器在宿主 `Assets/upanda-framework/Runtime/Game/VehicleSystem/Demo/` 下创建 `VerticalSceneDemo.unity`，重名时自动改名，材质写入同目录的 `Materials/`。检查前进中按倒车、倒车中按前进、手刹和三种视角切换。项目交付的框架目录没有现成驾驶场景。 [场景生成器](../../../Editor/VerticalSceneEditor/VerticalSceneDemoBuilder.cs)

@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Custom_Clouds
-  m_Shader: {fileID: 4800000, guid: af21a3bc20d859642bbdb91a699d733c, type: 3}
+  m_Shader: {fileID: 4800000, guid: 109ce3d5957c85d43ace22922c80335c, type: 3}
   m_ValidKeywords:
   - _USEFOG_ON
   m_InvalidKeywords: []
@@ -22,11 +22,11 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _Noise01:
-        m_Texture: {fileID: 2800000, guid: cbf88da53759c2c4abb474d98e139168, type: 3}
+        m_Texture: {fileID: 2800000, guid: 29d928a9cfcfb084d92f16a1c1756b84, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Noise02:
-        m_Texture: {fileID: 2800000, guid: a294ba8f2e137174f8833a7db52df2e0, type: 3}
+        m_Texture: {fileID: 2800000, guid: fd85d2866921fd64b842960ec43dae99, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []

@@ -13,7 +13,8 @@
         "UPandaGF.Gameplay",
         "UPandaGF.Gameplay.Tasks",
         "UPandaGF.Gameplay.InteractiveScoring",
-        "UPandaGF.Gameplay.Replay"
+        "UPandaGF.Gameplay.Replay",
+        "Unity.InputSystem"
     ],
     "optionalUnityReferences": [
         "TestAssemblies"

@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UPandaGF;
 
 namespace UPandaGF.Gameplay
@@ -26,10 +26,26 @@ public class VehicleInput : MonoBehaviour, IGameServicesConsumer
     public bool CycleCamera { get; private set; }
 
     /// <summary>直达视角：1/2/3 键按下当帧返回 0/1/2，否则返回 -1</summary>
-    public int DirectCamera { get; private set; }
+    public int DirectCamera { get; private set; } = -1;
 
     private IInputService input;
     private InputService standalone;
+    internal Vector2 ReadOrbit()
+    {
+        if (!isActiveAndEnabled || input == null) return Vector2.zero;
+        if (input is InputService service)
+            return new Vector2(service.GetAxisOrDefault("CameraOrbitX", "Mouse X"),
+                service.GetAxisOrDefault("CameraOrbitY", "Mouse Y"));
+        return new Vector2(input.GetAxis("CameraOrbitX"), input.GetAxis("CameraOrbitY"));
+    }
+
+    private void OnDisable()
+    {
+        Throttle = Reverse = Steering = 0;
+        CycleCamera = Handbrake = false;
+        DirectCamera = -1;
+    }
+
     public void Configure(IGameServices services) { standalone?.Dispose(); standalone = null; input = services.Input; }
     private void Awake() { if (input == null) { standalone = new InputService(InputBackendFactory.Create(), null); input = standalone; } }
     private void OnDestroy() { standalone?.Dispose(); }

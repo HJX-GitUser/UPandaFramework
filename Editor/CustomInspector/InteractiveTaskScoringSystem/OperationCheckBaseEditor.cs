@@ -20,9 +20,11 @@ namespace UPandaGF.Gameplay.InteractiveScoring
                 if (GUILayout.Button("查找对应实体"))
                 {
                     TaskEntityBase[] args = FindObjectsOfType<TaskEntityBase>();
+                    TaskDataManager owner = TaskDataManager.ResolveHost(component);
                     bool findSuccess = false;
                     foreach (TaskEntityBase arg in args)
                     {
+                        if (owner == null || arg.Host != owner) continue;
                         if (arg.StepIDGroup != null && arg.StepIDGroup.Length > 0)
                         {
                             foreach (var item in arg.StepIDGroup)

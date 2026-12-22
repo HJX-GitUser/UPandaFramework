@@ -11,7 +11,11 @@
         "UPandaGF.Audio",
         "UPandaGF.Save",
         "UPandaGF.Diagnostics",
-        "UPandaGF.Editor"
+        "UPandaGF.Editor",
+        "UPandaGF.Gameplay",
+        "UPandaGF.Gameplay.Tasks",
+        "UPandaGF.Samples.TaskSystemDemo.Editor",
+        "UPandaGF.Visuals"
     ],
     "includePlatforms": [
         "Editor"

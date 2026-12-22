@@ -25,6 +25,6 @@
 
 ## 示例与限制
 
-随附六轴场景保留了关节层级，两个 MonoBehaviour 的脚本 GUID 与当前 meta 不一致。用场景做布局参考，重新添加 `CCDIKController` 与 `RobotAngleRecoder` 并按前述步骤绑定。进入 Play 后可用 RobotAngleRecoder 面板切换控制方式，拖动 Target 检查末端位置与方向，再录制一组关节姿态并回放。 [六轴场景](Sample/Sample.unity)
+随附六轴场景已绑定 CCDIKController、RobotAngleRecoder、J1 至 J6、末端和两份关节材质。Target 留空，播放时由录制组件创建。J1、J2 材质使用 Built-in Standard，使用其他渲染管线时请在宿主副本中转换材质。进入 Play 后可用 RobotAngleRecoder 面板切换控制方式，拖动 Target 检查末端位置与方向，再录制一组关节姿态并回放。 [六轴场景](Sample/Sample.unity)
 
 CCD 可能在局部解和奇异位形停住，未提供独立的可达性与碰撞检测。`MoveTo` 每次启动独立协程，同一控制器应避免重叠调用。正时长移动前必须绑定 `endEffector`。现场验收应覆盖关节限位、不可达目标、相反朝向和业务中使用的目标序列。

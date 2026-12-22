@@ -402,7 +402,17 @@ namespace UPandaGF.Gameplay.Tasks
                 return false;
             }
 
-            GrantRewards(quest);
+            if (quest.IsTurningIn) return false;
+            quest.IsTurningIn = true;
+            try
+            {
+                if (!TryGrantTurnInRewards(quest)) return false;
+            }
+            finally
+            {
+                quest.IsTurningIn = false;
+            }
+            quest.ClearRewardProgress();
             quest.completionCount++;
 
             SetStatus(quest, QuestStatus.TurnedIn);
@@ -512,10 +522,10 @@ namespace UPandaGF.Gameplay.Tasks
 
         // ================================ 奖励发放 ================================
 
-        /// <summary>把任务奖励交给显式注入的 IRewardReceiver；没有接收端时只记录、不发放。</summary>
+        /// <summary>独立直发，不改变任务状态。提交及失败重试请使用 TurnInQuest。</summary>
         public void GrantRewards(QuestInstance quest)
         {
-            if (quest == null || quest.Reward == null) return;
+            if (quest == null || quest.Reward == null || quest.IsTurningIn) return;
 
             IRewardReceiver receiver = RewardReceiver;
             if (receiver == null)
@@ -524,17 +534,70 @@ namespace UPandaGF.Gameplay.Tasks
                 return;
             }
 
-            QuestReward reward = quest.Reward;
-            if (reward.experience > 0) receiver.GrantExperience(reward.experience);
-            if (reward.gold > 0) receiver.GrantGold(reward.gold);
+            int firstStep = 0;
+            GrantRemaining(receiver, quest.Reward, ref firstStep);
+        }
 
-            if (reward.items != null)
+        private bool TryGrantTurnInRewards(QuestInstance quest)
+        {
+            QuestReward reward = quest.Reward;
+            bool pending = !string.IsNullOrEmpty(quest.PendingRewardPlan);
+            if (!pending && (reward == null || reward.IsEmpty)) return true;
+
+            IRewardReceiver receiver = RewardReceiver;
+            if (receiver == null)
             {
-                for (int i = 0; i < reward.items.Count; i++)
+                log.Warning("[QuestManager] 未设置奖励接收端，任务仍可提交：" + quest.QuestId);
+                return false;
+            }
+
+            var batch = receiver as IQuestRewardReceiver;
+            string plan = (batch == null ? "steps:" : "batch:") + JsonUtility.ToJson(reward);
+            if (reward == null || (pending && quest.PendingRewardPlan != plan) ||
+                (!pending && quest.NextRewardStep != 0) || quest.NextRewardStep < 0 ||
+                quest.NextRewardStep > 2 + (reward.items?.Count ?? 0))
+            {
+                log.Warning("[QuestManager] 奖励配置、接收方式或发放进度不匹配，请先核对本轮奖励：" + quest.QuestId);
+                return false;
+            }
+
+            quest.PendingRewardPlan = plan;
+            if (batch != null)
+            {
+                var snapshot = new QuestReward
                 {
-                    ItemStack item = reward.items[i];
-                    if (item.IsValid) receiver.GrantItem(item.itemId, item.amount);
-                }
+                    experience = reward.experience,
+                    gold = reward.gold,
+                    items = reward.items == null ? new List<ItemStack>() : new List<ItemStack>(reward.items)
+                };
+                batch.GrantQuestReward(quest.QuestId, checked(quest.completionCount + 1), snapshot);
+            }
+            else
+            {
+                GrantRemaining(receiver, reward, ref quest.NextRewardStep);
+            }
+            return true;
+        }
+
+        /// <summary>每一步正常返回后才推进位置。相同物品的多条奖励按配置顺序分别确认。</summary>
+        private static void GrantRemaining(IRewardReceiver receiver, QuestReward reward, ref int nextStep)
+        {
+            if (nextStep == 0)
+            {
+                if (reward.experience > 0) receiver.GrantExperience(reward.experience);
+                nextStep = 1;
+            }
+            if (nextStep == 1)
+            {
+                if (reward.gold > 0) receiver.GrantGold(reward.gold);
+                nextStep = 2;
+            }
+            if (reward.items == null) return;
+            for (int index = nextStep - 2; index < reward.items.Count; index++)
+            {
+                ItemStack item = reward.items[index];
+                if (item.IsValid) receiver.GrantItem(item.itemId, item.amount);
+                nextStep++;
             }
         }
 

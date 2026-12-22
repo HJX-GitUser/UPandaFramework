@@ -38,6 +38,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     public class TaskStepBase : MonoBehaviour, ITask, GetUniTaskID
     {
         private TaskDataManager taskDataManager;
+        internal TaskDataManager Host => taskDataManager;
         public TaskStepData taskStepData;
         public TaskState taskState;
 
@@ -82,7 +83,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             entitys = new List<TaskEntityBase>();
             if (EnableEntity != null) foreach (string item in EnableEntity)   // 修复：未配置待激活实体时不空引用
             {
-                TaskEntityBase taskEntity = TaskEntityManager.Instance.FindEntity(item);
+                TaskEntityBase taskEntity = TaskEntityManager.Instance.FindEntity(arg, item);
                 if (taskEntity != null) entitys.Add(taskEntity);
             }
 
@@ -120,7 +121,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             {
                 foreach (var item in entitys)
                 {
-                    item.EnableInteractive();
+                    if (item != null && item.Host == taskDataManager) item.EnableInteractive();
                 }
             }
             if (operationGroup == null)
@@ -217,7 +218,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
             if (operationGroup != null && operationGroup.operationPhase == OperationPhase.Execute)   // 修复：空引用保护
             {
                 Debug.Log("步骤执行中，禁止跳过");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤执行中，禁止跳过!!!"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤执行中，禁止跳过!!!", taskDataManager));
                 return;
             }
             else

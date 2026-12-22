@@ -29,6 +29,10 @@ namespace UPandaGF.Gameplay.Tasks
         /// <summary>提交次数（可重复任务会累加）。</summary>
         public int completionCount;
 
+        internal string PendingRewardPlan;
+        internal int NextRewardStep;
+        internal bool IsTurningIn;
+
         public QuestInstance(QuestDefinition definition)
         {
             this.definition = definition;
@@ -121,7 +125,14 @@ namespace UPandaGF.Gameplay.Tasks
         /// <summary>清零所有目标进度（重新接受任务时调用）。</summary>
         internal void ResetProgress()
         {
+            ClearRewardProgress();
             for (int i = 0; i < objectives.Count; i++) objectives[i].currentAmount = 0;
+        }
+
+        internal void ClearRewardProgress()
+        {
+            PendingRewardPlan = null;
+            NextRewardStep = 0;
         }
 
         /// <summary>
@@ -160,6 +171,8 @@ namespace UPandaGF.Gameplay.Tasks
             record.isTracked = isTracked;
             record.acceptedOrder = acceptedOrder;
             record.completionCount = completionCount;
+            record.pendingRewardPlan = PendingRewardPlan;
+            record.nextRewardStep = NextRewardStep;
             for (int i = 0; i < objectives.Count; i++)
             {
                 QuestObjectiveSaveRecord objectiveRecord = new QuestObjectiveSaveRecord();
@@ -180,6 +193,11 @@ namespace UPandaGF.Gameplay.Tasks
             isTracked = record.isTracked;
             acceptedOrder = record.acceptedOrder;
             completionCount = record.completionCount;
+            if (status == QuestStatus.Completed)
+            {
+                PendingRewardPlan = record.pendingRewardPlan;
+                NextRewardStep = record.nextRewardStep;
+            }
 
             if (record.objectives == null) return;
             for (int i = 0; i < record.objectives.Count; i++)

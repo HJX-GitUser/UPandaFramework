@@ -3,7 +3,9 @@
     [Parameter(Mandatory = $true)][string]$ProjectPath,
     [Parameter(Mandatory = $true)][string]$LogFile,
     [string[]]$Arguments = @(),
-    [int]$TimeoutSeconds = 1800
+    [int]$TimeoutSeconds = 1800,
+    [ValidateRange(1,60)][int]$ExitTimeoutSeconds = 60,
+    [switch]$Graphics
 )
 
 # 只等待并管理本次创建的进程。项目锁由 Unity 管理，不按名称扫描其他编辑器。
@@ -12,11 +14,15 @@ if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force 
 New-Item -ItemType Directory -Path (Split-Path ([IO.Path]::GetFullPath($LogFile)) -Parent) -Force | Out-Null
 $index = [array]::IndexOf($Arguments, '-testResults')
 $report = if ($index -ge 0) { $Arguments[$index + 1] }
-$arguments = @('-batchmode', '-nographics', '-projectPath', $ProjectPath, '-logFile', $LogFile) + $Arguments
+$device = if ($Graphics) { '-force-d3d11' } else { '-nographics' }
+$arguments = @('-batchmode', $device, '-projectPath', $ProjectPath, '-logFile', $LogFile) + $Arguments
 $quoted = $arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-$process = Start-Process -FilePath $UnityPath -ArgumentList ($quoted -join ' ') -PassThru -WindowStyle Hidden
+$start = @{ FilePath=$UnityPath; ArgumentList=($quoted -join ' '); PassThru=$true }
+if ($env:OS -eq 'Windows_NT') { $start.WindowStyle = 'Hidden' }
+$process = Start-Process @start
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $exitDeadline = $TimeoutSeconds
+$phase = 'running'
 try {
     while (!$process.WaitForExit(1000)) {
         # 完整 XML 写入后给编辑器单独的收尾时间。编译和构建仍使用调用方的总超时。
@@ -24,7 +30,8 @@ try {
             try {
                 $xml = [xml](Get-Content -LiteralPath $report -Raw -Encoding UTF8)
                 if ($xml.DocumentElement.Name -eq 'test-run') {
-                    $exitDeadline = [Math]::Min([double]$TimeoutSeconds, $timer.Elapsed.TotalSeconds + 60)
+                    $phase = 'after-report'
+                    $exitDeadline = [Math]::Min([double]$TimeoutSeconds, $timer.Elapsed.TotalSeconds + $ExitTimeoutSeconds)
                     $report = $null
                 }
             } catch [System.Management.Automation.PSInvalidCastException] {
@@ -32,7 +39,19 @@ try {
             }
         }
         if ($timer.Elapsed.TotalSeconds -ge $exitDeadline) {
-            Write-Warning "Unity 超时，结束本次进程 $($process.Id)。日志 $LogFile"
+            Write-Warning "Unity 超时 ($phase)，结束本次进程 $($process.Id)。日志 $LogFile"
+            try {
+                $process.Refresh()
+                [ordered]@{
+                    phase = $phase
+                    device = $device
+                    pid = $process.Id
+                    elapsedSeconds = [Math]::Round($timer.Elapsed.TotalSeconds, 1)
+                    cpuSeconds = [Math]::Round($process.TotalProcessorTime.TotalSeconds, 1)
+                    workingSetBytes = $process.WorkingSet64
+                    threads = @($process.Threads | Group-Object ThreadState | Select-Object Name,Count)
+                } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$LogFile.timeout.json" -Encoding UTF8
+            } catch { Write-Warning "无法记录进程状态 $($_.Exception.Message)" }
             return 124
         }
     }

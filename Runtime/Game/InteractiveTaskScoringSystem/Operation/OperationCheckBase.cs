@@ -66,10 +66,11 @@ namespace UPandaGF.Gameplay.InteractiveScoring
     {
         public string OperatingStepID;
         public OperationPhase operationPhase = OperationPhase.Prepare;
-        private TaskEntityManager entityManager;
         // public OperatingStepData stepData;
 
         public TaskEntityBase TargetEntity;
+        private TaskDataManager owner;
+        private bool OwnsTarget => owner != null && TargetEntity != null && TargetEntity.Host == owner;
         EntityOperationCheck OpCheck;
         public OperationPhase GetOperationPhase => operationPhase;
 
@@ -77,11 +78,6 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         public bool AutoExecute = false;
 
-
-        private void Awake()
-        {
-            entityManager = TaskEntityManager.Instance;
-        }
 
         private void Reset()
         {
@@ -93,17 +89,25 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         public void Start()
         {
+            ResolveTarget();
+        }
+
+        private bool ResolveTarget()
+        {
+            TaskStepBase step = GetComponentInParent<TaskStepBase>(true);
+            owner = step != null && step.Host != null ? step.Host : TaskDataManager.ResolveHost(this);
             if (TargetEntity == null)
             {
-                TargetEntity = entityManager.FindEntity(OperatingStepID);
-                if (TargetEntity == null)
-                {
-                    Debug.LogError($"{transform.name} : 实体ID获取失败！ID：{OperatingStepID}");
-                    return;   // 修复：查找失败必须返回，否则下一行会对 null 取组件而崩溃
-                }
+                TargetEntity = TaskEntityManager.Instance.FindEntity(owner, OperatingStepID);
+                if (TargetEntity == null) return false;
+            }
+            if (!OwnsTarget)
+            {
+                Debug.LogError($"操作 {OperatingStepID} 的实体不属于当前评分宿主。", this);
+                return false;
             }
             OpCheck = TargetEntity.GetComponent<EntityOperationCheck>();   // 修复：手工指定 TargetEntity 时同样要获取接口实现
-
+            return true;
         }
 
 
@@ -113,6 +117,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         /// </summary>
         public virtual void OperationEnable()
         {
+            if (!ResolveTarget()) return;
             operationPhase = OperationPhase.TargetCheck;
             if (string.IsNullOrEmpty(OperatingStepID) || AutoExecute)  // 目标检查阶段自动通过 直接完成
             {
@@ -132,15 +137,17 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         /// <param name="callback"></param>
         public virtual void OpearationExecute(UnityAction callback)
         {
+            if (!OwnsTarget) return;
             if (operationPhase == OperationPhase.Execute || operationPhase == OperationPhase.Complete)
             {
                 Debug.Log("操作执行中，或已完成");
-                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("操作执行中,请等待"));
+                EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("操作执行中,请等待", owner));
                 return;
             }
             operationPhase = OperationPhase.Execute;//目标检查通过，切换执行阶段
             TargetEntity.Execute(() =>
             {
+                if (this == null || !OwnsTarget || operationPhase != OperationPhase.Execute) return;
                 operationPhase = OperationPhase.Complete;
                 callback?.Invoke();
             });
@@ -153,6 +160,7 @@ namespace UPandaGF.Gameplay.InteractiveScoring
         /// <returns></returns>
         public virtual bool CheckOperation(TaskEntityBase arg)
         {
+            if (!OwnsTarget || arg == null || arg.Host != owner) return false;
             switch (operationPhase)
             {
                 case OperationPhase.Prepare:
@@ -183,19 +191,20 @@ namespace UPandaGF.Gameplay.InteractiveScoring
 
         public virtual void OperationInstructions()
         {
+            if (!OwnsTarget) return;
             if (operationPhase == OperationPhase.TargetCheck)
                 TargetEntity.EnableGuide();
             else
             {
                 Debug.LogWarning("任务步骤没有处于检测状态，不执行引导");
                 if (operationPhase == OperationPhase.Execute)
-                    EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤执行中,请等待"));
+                    EventCenter.Instance.EventTrigger(new TaskTipsInfoEvent("步骤执行中,请等待", owner));
             }
         }
 
         public void OperationSkip()
         {
-            if (TargetEntity == null) { Debug.LogWarning($"{name} 未找到目标实体，跳过无效"); return; }   // 修复：空引用保护
+            if (!OwnsTarget) { Debug.LogWarning($"{name} 未找到本宿主的目标实体，跳过无效"); return; }
             TargetEntity.Skip();
         }
 

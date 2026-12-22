@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -99,6 +99,68 @@ public class P1ScopeAndInputTests
             finally { Time.timeScale = scale; AudioListener.pause = audio; }
         }
     }
+    [UnityTest] public IEnumerator PerformanceWindowSamplesEachFrameOnceAndStopsAtCapacity()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FramePerformanceSampler(0));
+        using var sampler = new FramePerformanceSampler(3);
+        Assert.AreEqual(0, sampler.Snapshot().Samples);
+        for (int frame = 0; frame < 3; frame++)
+        {
+            yield return null;
+            Assert.IsTrue(sampler.Sample());
+            Assert.IsFalse(sampler.Sample());
+        }
+        yield return null;
+        Assert.IsFalse(sampler.Sample());
+        var report = sampler.Snapshot();
+        Assert.AreEqual(3, report.Samples);
+        Assert.GreaterOrEqual(report.P95FrameMs, report.MedianFrameMs);
+        Assert.GreaterOrEqual(report.MaxFrameMs, report.P95FrameMs);
+        Assert.GreaterOrEqual(report.PeakAllocatedMemoryBytes, 0);
+        Assert.AreEqual(0, report.GpuSamples);
+        Assert.AreEqual(-1, report.P95GpuMs);
+        Assert.That(report.GcSamples, Is.InRange(0, 3));
+        Assert.AreEqual(report.GcSamples == 0, report.MeanGcBytes < 0);
+        sampler.Dispose();
+        Assert.IsFalse(sampler.Sample());
+        Assert.AreEqual(3, sampler.Snapshot().Samples);
+    }
+
+    [Test] public void VehicleOrbitUsesGameplayAxesAndStopsWithPauseOrMenu()
+    {
+        var vehicle = new GameObject("Orbit test");
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var time = new GameTimeService())
+        using (var service = new InputService(new Backend(), time))
+        {
+            try
+            {
+                var input = vehicle.AddComponent<VehicleInput>();
+                typeof(VehicleInput).GetField("input", fields).SetValue(input, service);
+                var camera = vehicle.AddComponent<CameraModeManager>();
+                var update = typeof(CameraModeManager).GetMethod("UpdateOrbitInput", fields);
+                var yaw = typeof(CameraModeManager).GetField("orbitYaw", fields);
+                var pitch = typeof(CameraModeManager).GetField("orbitPitchCurrent", fields);
+                update.Invoke(camera, null);
+                Assert.AreEqual(2.25f, (float)yaw.GetValue(camera), "旧表仍应使用注入后端的 Mouse X");
+                Assert.AreEqual(22.75f, (float)pitch.GetValue(camera));
+                using (time.Pause()) update.Invoke(camera, null);
+                using (service.PushContext(InputContexts.UI)) update.Invoke(camera, null);
+                Assert.AreEqual(2.25f, (float)yaw.GetValue(camera));
+                Assert.AreEqual(22.75f, (float)pitch.GetValue(camera));
+                service.Bind(new InputBinding { action = "CameraOrbitX", positive = KeyCode.Space });
+                service.Bind(new InputBinding { action = "CameraOrbitY", positive = KeyCode.Alpha1 });
+                update.Invoke(camera, null);
+                Assert.AreEqual(5.25f, (float)yaw.GetValue(camera));
+                Assert.AreEqual(22.75f, (float)pitch.GetValue(camera), "已绑定但未按下时不能回退到鼠标轴");
+                input.enabled = false;
+                update.Invoke(camera, null);
+                Assert.AreEqual(5.25f, (float)yaw.GetValue(camera));
+            }
+            finally { Object.DestroyImmediate(vehicle); }
+        }
+    }
+
     [Test] public void InputContextsCanBeReleasedOutOfOrderAndBindingsAreSnapshots()
     {
         using (var input = new InputService(new Backend(), null))

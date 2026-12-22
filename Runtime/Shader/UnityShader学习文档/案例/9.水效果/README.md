@@ -5,7 +5,7 @@
 ## 配置场景
 
 1. 在 Built-in 场景中放置有足够细分的平面。顶点不足时，大波浪会呈折线。
-2. 新建材质并选择 `Custom/Water Surface (Built-in)`，或复制随附材质。当前材质记录的 Shader 与两处法线 GUID 与文件的 meta 不一致，使用前重新指定 Shader 和贴图。法线贴图导入类型选 Normal map。
+2. 把随附材质赋给平面的 Renderer。材质已引用 `Custom/Water Surface (Built-in)`，两个法线槽共用以 Normal map 类型导入的 `WaterBump.jpeg`，平铺比例和滚动速度可分别调整。需要修改参数时可先将材质复制到宿主 Assets 下。
 3. 场景中配置天空盒或 Reflection Probe。也可启用 `_UseCustomCube` 并填写 `_ReflectionCube`。
 4. 使用深浅水和岸边泡沫时启用材质的 `_UseDepthFade`，并使渲染水面的相机生成深度纹理。深度分支开启时会直接采样深度，缺少有效纹理时没有自动可靠回退。
 

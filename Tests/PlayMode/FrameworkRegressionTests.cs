@@ -10,6 +10,7 @@ using NUnit.Framework;
 using UPandaGF.Gameplay.Replay;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.EventSystems;
 using UPandaGF;
 
 namespace UPandaGF.Tests
@@ -101,6 +102,44 @@ public class FrameworkRegressionTests
         Assert.AreSame(b, loader.Load("UI/Canvas", typeof(GameObject)));
         Assert.AreEqual(1, loader.GetAssetsRefCount<GameObject>("UI/Canvas"));
     }
+    [UnityTest] public IEnumerator StandaloneUI_SkipsEventSystemUnderInactiveRoot()
+    {
+        var inactiveRoot = Component<Transform>();
+        inactiveRoot.gameObject.SetActive(false);
+        var child = Component<Transform>();
+        child.SetParent(inactiveRoot, false);
+        var dormant = child.gameObject.AddComponent<EventSystem>();
+
+        // 使用本用例负责释放的加载器，避免把常驻单例留给后续测试。
+        var assets = new AssetService(Component<ResourcesLoader>(), null);
+        using (var standalone = StandaloneUI.Create(inactiveRoot.gameObject.scene, assets: assets))
+        {
+            yield return null;
+            Assert.IsNotNull(EventSystem.current, "禁用父节点下的事件系统无法处理独立画布的输入");
+            Assert.IsTrue(EventSystem.current.isActiveAndEnabled);
+            Assert.IsFalse(dormant.isActiveAndEnabled);
+            Assert.IsNull(dormant.GetComponent<BaseInputModule>(), "不能向停用的宿主追加输入模块");
+            Assert.AreEqual(1, Object.FindObjectsOfType<EventSystem>().Length);
+        }
+        yield return null;
+    }
+
+    [UnityTest] public IEnumerator UIManager_RechecksDisabledCachedEventSystem()
+    {
+        var original = Component<EventSystem>();
+        var manager = Component<UIManager>();
+        manager.Init();
+        Assert.AreSame(original, EventSystem.current);
+
+        original.enabled = false;
+        manager.ResetCanvas(manager.uiCanvas);
+        yield return null;
+        Assert.IsFalse(original.enabled, "应保留宿主指定的禁用状态");
+        Assert.IsNotNull(EventSystem.current, "缓存失效后应恢复可用的事件系统");
+        Assert.IsTrue(EventSystem.current.isActiveAndEnabled);
+        Assert.AreNotSame(original, EventSystem.current);
+    }
+
     [UnityTest] public IEnumerator UIManager_CanDisableEventSystemAutoCreation()
     {
         var manager = Component<UIManager>();

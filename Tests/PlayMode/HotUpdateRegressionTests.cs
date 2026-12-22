@@ -230,6 +230,42 @@ public class HotUpdateRegressionTests
     { return (bool)typeof(UPandaGF.DownloadHandlerFile).GetMethod("ReceiveData", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(handler, new object[] { bytes, bytes.Length }); }
     private Downloader DownloadComponent()
     { var go = new GameObject("HotUpdateDownloader"); objects.Add(go); return go.AddComponent<Downloader>(); }
+    [UnityTest]
+    public IEnumerator InterruptedDownloadPreservesCurrentVersionUntilRetryCommits()
+    {
+        using (var server = new CoordinationHttpServer())
+        {
+            const string key = "gameplay";
+            var previous = Bytes(17);
+            var next = System.Text.Encoding.UTF8.GetBytes("{\"value\":1}");
+            Commit((key, previous));
+            var downloader = DownloadComponent();
+            downloader.defaultTimeout = 5;
+            PLogger.cfg.openError = false;
+            var store = Open();
+            var plan = Prepare(store, Manifest((key, next)));
+            var broken = downloader.DownloadAsync(server.Url + "/interrupted", plan.Downloads.Single().StagedPath);
+            yield return Wait(broken);
+            Assert.IsFalse(broken.Result);
+            Assert.AreEqual(1, downloader.FailedCount);
+            Assert.Throws<InvalidDataException>(() => Done(store.CommitAsync(plan)));
+            Done(store.DisposeAsync());
+            store = Open();
+            Assert.AreEqual(Md5(previous), Result(store.ReadLocalAsync(null, true)).bundleInfo[key].md5);
+            CollectionAssert.AreEqual(previous, File.ReadAllBytes(Bundle(key)));
+            plan = Prepare(store, Manifest((key, next)));
+            var retry = downloader.DownloadAsync(server.Url + "/ok", plan.Downloads.Single().StagedPath);
+            yield return Wait(retry);
+            Assert.IsTrue(retry.Result);
+            Done(store.CommitAsync(plan));
+            Done(store.DisposeAsync());
+            var reopened = Open();
+            Assert.AreEqual(Md5(next), Result(reopened.ReadLocalAsync(null, true)).bundleInfo[key].md5);
+            CollectionAssert.AreEqual(next, File.ReadAllBytes(Bundle(key)));
+            Assert.IsFalse(reopened.RecoveryPending);
+        }
+    }
+
     [UnityTest] public IEnumerator NativeDownloadCannotWriteBeyondCap()
     {
         using (var server = new CoordinationHttpServer())

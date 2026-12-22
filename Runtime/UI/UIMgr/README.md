@@ -25,7 +25,7 @@ public sealed class SceneUI : MonoBehaviour
 ```
 
 - 需要其他资源后端或日志时可传入 `assets` 和 `log`。外部服务由传入方管理。独立入口提供五层画布和面板遮挡，不装配全局暂停、输入上下文或玩家设置。
-- 重复调用 `Dispose()` 安全。首次释放会取消加载、关闭页面、清池并销毁独立画布。已有的场景 EventSystem 会复用，缺失时在画布下创建。
+- 重复调用 `Dispose()` 安全。首次释放会取消加载、关闭页面、清池并销毁独立画布。优先复用已启用且在层级中激活的 EventSystem。停用的宿主节点和禁用的组件保持原状，无可用实例时默认在独立画布下创建。
 - 同时支持主工程入口时，先等待现有根注入 `IUIService`。退出时只关闭自己持有的页面，独立入口的持有者负责释放 `StandaloneUI`。不要关闭宿主的管理器。
 
 ## 接入一个面板
@@ -141,7 +141,8 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 - Toggle/Slider/Dropdown 使用 `SetValueWithoutNotify` 防止双向绑定回环；ui 改动会回写 Observable。
 - 本地化：`LocalizedText`（uGUI）/`LocalizedTMPText`（TMP）填 key 即可，组件由 `IGameServicesConsumer` 注入 `ILocalizationService`，语言切换自动刷新；动态代码可用 `LocalizationBinder.Bind(localization, text, key, args)`，返回 `IDisposable` 加入 `BasePanel.OpenEvents`。语言行/设置面板的 key 约定见 [本地化 README](../../Localization/README.md)。
 - 设置面板自带 `UIFocusNavigator`/`UIFocusInputBinder`（手柄/键盘焦点、Cancel 关闭）；`accessibility.uiScale` 由 `UIManager.Configure(IGameServices)` 自动消费，移动端自动挂 `UISafeArea`。
-- `UIManager.AutoCreateEventSystem`（默认 `true`）控制场景没有 EventSystem 时是否自动创建；通过 `UPGameRootConfig.autoCreateEventSystem` 配置。关闭后需在首个 UI 打开前预置 EventSystem 和输入模块，否则点击/焦点导航不可用。
+- [VirtualInputControl](VirtualInputControl.cs) 可把 uGUI 指针接到已绑定的动作。按钮模式使用 `action`，摇杆模式使用 `horizontalAction` 和 `verticalAction`。启用射线检测并注入输入服务，详细设置见[输入模块](../../Core/Input/README.md)。
+- `UIManager.AutoCreateEventSystem`（默认 `true`）控制初始化或重设画布时没有可用 EventSystem 是否自动创建。通过 `UPGameRootConfig.autoCreateEventSystem` 配置。关闭后需在首个 UI 打开前预置 EventSystem 和输入模块，否则点击/焦点导航不可用。
 - 设置面板多选项统一使用下拉；列表在 ScrollRect 外的 `DropdownOverlay` 上生成，避免被 viewport 的 `RectMask2D` 裁剪。`SettingsDropdownCanvasFixer` 把列表 Canvas 的 worldCamera/planeDistance 对齐根 Canvas，避免 Scene 可见但 Game 不可见；Template/Item 使用显式 `anchoredPosition + sizeDelta`，不要用负高度 offset。
 - `UISafeArea` 把 RectTransform 锚定到 `Screen.safeArea`，仅在安全区/分辨率变化时重算。
 
@@ -202,6 +203,7 @@ if (services.Input.GetButtonDown("Cancel", InputContexts.UI)) navigator.Cancel()
   - **Built-in**：保证 `depth >= 10`，保持 Canvas 的 `ScreenSpaceCamera`。
   - **URP（方案 B）**：注册或重新适配时将 UI 相机的 `depth` 提升到至少 `UICameraPipeline.DefaultDepth`，保留更高值。若场景存在 `Camera.main`，把 UI 相机设为 `Overlay` 并加入主相机的 Camera Stack，关闭 UI 相机的后处理；主相机保持 `Base`。主相机尚未加载时先回退 Base，随后在 `SceneManager.sceneLoaded`、管线切换或手动 `RefreshCameraStack()` 时重试。
   - **HDRP**：反射追加 `HDAdditionalCameraData` 并开启 `clearDepth`。
+- 随包的 `Resources/UI/UICamera` 预制体保留 Camera 和 PhysicsRaycaster，不再序列化 URP 专属组件。若项目直接实例化该预制体，请通过 `ResetCamera` 注册，或自行调用 `UICameraPipeline.Adapt`。升级时检查对原 URP 附加组件的直接引用与预制体覆盖。
 - 不引用 URP/HDRP 程序集：未安装对应管线时只记录一次警告，Built-in 工程照常工作。`RenderPipelineManager.activeRenderPipelineTypeChanged` 会在运行时切换 SRP 后重新适配，无需重建 Canvas。
 - `UICameraPipeline.Detect()` 返回 `BuiltIn`/`Universal`/`HighDefinition`/`Unknown`；`ConfigureOverlay`/`RemoveFromStack`/`MakeBase` 可供自定义相机流程使用。`UIManager.UiCameraStackOwner` 可查询当前持有 UI 相机的主相机。
 - 通过 `UICameraRegister`/`ResetCamera` 注册的场景 UI 相机走同一流程；若相机已预先配置为 Overlay 并加入 stack，`UICameraPipeline` 会保留该配置，不会改回 Base。

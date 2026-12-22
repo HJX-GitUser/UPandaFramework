@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Water_Surface_Builtin
-  m_Shader: {fileID: 4800000, guid: 9189e8e5857a09d45930b6220c7f7259, type: 3}
+  m_Shader: {fileID: 4800000, guid: 5f86e147b5a6e6e41b4fc44624de4147, type: 3}
   m_ValidKeywords:
   - _DEPTH_FADE
   - _FOAM_MASK
@@ -31,11 +31,11 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalMap1:
-        m_Texture: {fileID: 2800000, guid: 32acd1717cb4ff54aa42171a5573b8fb, type: 3}
+        m_Texture: {fileID: 2800000, guid: 344cde25e9351fa44a440058ed2643bb, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalMap2:
-        m_Texture: {fileID: 2800000, guid: 32acd1717cb4ff54aa42171a5573b8fb, type: 3}
+        m_Texture: {fileID: 2800000, guid: 344cde25e9351fa44a440058ed2643bb, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _ReflectionCube:

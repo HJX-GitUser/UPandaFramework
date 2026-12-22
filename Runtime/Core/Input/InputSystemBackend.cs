@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -78,10 +78,43 @@ namespace UPandaGF
     /// Gamepad 按钮（KeyCode.JoystickButton0–15）均可读取；
     /// 未映射的按键只警告一次，不再静默。</para>
     /// <para>轴名支持旧版常用集合：Vertical / Horizontal / Mouse X / Mouse Y / Mouse ScrollWheel；
-    /// 其它轴名返回 0 并只提示一次。自定义轴/组合键建议后续迁移到 InputAction 后端。</para>
+    /// 其它轴名返回 0 并只提示一次。组合键可通过 InputGesture 识别。</para>
     /// </summary>
     public sealed class InputSystemBackend : IInputBackend
     {
+        public int SelectedGamepadId { get; set; }
+        public bool GamepadOnly { get; set; }
+
+        private Gamepad SelectedGamepad
+        {
+            get
+            {
+                var pad = SelectedGamepadId == 0 ? Gamepad.current : InputSystem.GetDeviceById(SelectedGamepadId) as Gamepad;
+                return pad != null && pad.enabled && pad.added ? pad : null;
+            }
+        }
+
+        public static int[] GetGamepadIds()
+        {
+            var pads = Gamepad.all;
+            var ids = new int[pads.Count];
+            for (int index = 0; index < ids.Length; index++) ids[index] = pads[index].deviceId;
+            return ids;
+        }
+
+        public static System.IDisposable WatchGamepads(System.Action<int, bool> handler)
+        {
+            if (handler == null) throw new System.ArgumentNullException(nameof(handler));
+            void OnChange(InputDevice device, InputDeviceChange change)
+            {
+                if (!(device is Gamepad)) return;
+                if (change == InputDeviceChange.Added) handler(device.deviceId, true);
+                if (change == InputDeviceChange.Removed) handler(device.deviceId, false);
+            }
+            InputSystem.onDeviceChange += OnChange;
+            return new DisposableAction(() => InputSystem.onDeviceChange -= OnChange);
+        }
+
         private static readonly HashSet<string> warnedAxes = new HashSet<string>();
         private static readonly HashSet<KeyCode> warnedKeys = new HashSet<KeyCode>();
         /// <summary>Key → KeyCode 反向映射（用于捕获“按下的键”）；惰性构建。</summary>
@@ -136,6 +169,12 @@ namespace UPandaGF
 
         public float Axis(string name)
         {
+            if (GamepadOnly)
+            {
+                if (name == "Horizontal") return ReadGamepadX();
+                if (name == "Vertical") return ReadGamepadY();
+                return 0f;
+            }
             switch (name)
             {
                 case "Vertical":
@@ -188,7 +227,7 @@ namespace UPandaGF
         {
             key = KeyCode.None;
 
-            var mouse = Mouse.current;
+            var mouse = GamepadOnly ? null : Mouse.current;
             if (mouse != null)
             {
                 if (mouse.leftButton.wasPressedThisFrame) { key = KeyCode.Mouse0; return true; }
@@ -198,7 +237,7 @@ namespace UPandaGF
                 if (mouse.forwardButton.wasPressedThisFrame) { key = KeyCode.Mouse4; return true; }
             }
 
-            var gamepad = Gamepad.current;
+            var gamepad = SelectedGamepad;
             if (gamepad != null)
             {
                 for (int i = 0; i < joystickButtonMap.Length; i++)
@@ -209,7 +248,7 @@ namespace UPandaGF
                 }
             }
 
-            var keyboard = Keyboard.current;
+            var keyboard = GamepadOnly ? null : Keyboard.current;
             if (keyboard != null)
             {
                 var map = ReverseKeyMap;
@@ -248,10 +287,11 @@ namespace UPandaGF
         /// 把 KeyCode 解析成按钮控件；解析不到时按“设备不可用/不支持”返回 false。
         /// <para>统一入口让 Held/Down/Up 使用同一套映射与告警去重逻辑。</para>
         /// </summary>
-        private static ButtonControl ResolveButton(KeyCode key, out bool supported)
+        private ButtonControl ResolveButton(KeyCode key, out bool supported)
         {
             supported = false;
             if (key == KeyCode.None) return null;
+            if (GamepadOnly && key < KeyCode.JoystickButton0) return null;
 
             // 鼠标：Mouse0/1/2 + Mouse3(back)/Mouse4(forward)。Mouse5/6 暂不支持。
             if (key >= KeyCode.Mouse0 && key <= KeyCode.Mouse6)
@@ -274,7 +314,7 @@ namespace UPandaGF
             {
                 int index = (int)key - (int)KeyCode.JoystickButton0;
                 if (index >= joystickButtonMap.Length) return UnsupportedKey(key);
-                var gamepad = Gamepad.current;
+                var gamepad = SelectedGamepad;
                 if (gamepad == null) return null; // 设备未连接：静默返回 false，由调用方按无输入处理。
                 supported = true;
                 return gamepad[joystickButtonMap[index]];
@@ -285,7 +325,8 @@ namespace UPandaGF
 
             var keyboard = Keyboard.current;
             Key mapped = ToKey(key);
-            if (keyboard == null || mapped == Key.None) return UnsupportedKey(key);
+            if (mapped == Key.None) return UnsupportedKey(key);
+            if (keyboard == null) return null;
             supported = true;
             return keyboard[mapped];
         }
@@ -309,15 +350,15 @@ namespace UPandaGF
             return value;
         }
 
-        private static float ReadGamepadX()
+        private float ReadGamepadX()
         {
-            var gamepad = Gamepad.current;
+            var gamepad = SelectedGamepad;
             return gamepad != null ? gamepad.leftStick.x.ReadValue() : 0f;
         }
 
-        private static float ReadGamepadY()
+        private float ReadGamepadY()
         {
-            var gamepad = Gamepad.current;
+            var gamepad = SelectedGamepad;
             return gamepad != null ? gamepad.leftStick.y.ReadValue() : 0f;
         }
 

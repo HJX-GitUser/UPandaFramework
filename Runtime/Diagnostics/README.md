@@ -53,4 +53,26 @@ services.Log.LogException(exception);
 
 ## 诊断和验证
 
+### 按窗口采集帧耗时
+
+[FramePerformanceSampler](FramePerformanceSampler.cs) 只在主动创建后工作。在主线程每帧调用一次 `Sample()`，建议从场景预热完成后开始采样。以下示例放在返回 `System.Collections.IEnumerator` 的协程中。
+
+```csharp
+using (var sampler = new UPandaGF.FramePerformanceSampler(180, captureGpu: true))
+{
+    for (int frame = 0; frame < 180; frame++)
+    {
+        yield return null;
+        sampler.Sample();
+    }
+    var report = sampler.Snapshot();
+    UnityEngine.Debug.Log($"样本 {report.Samples}，P95 {report.P95FrameMs:F2} ms");
+}
+```
+
+- 同一帧重复采样或窗口已满时返回 `false`。`Snapshot()` 在已有数组中排序，按最近秩法返回 P50、P95 和最慢帧。建议在采样完成后读出，避免把排序耗时混入窗口。
+- 帧间隔使用 `Time.unscaledDeltaTime`，包含同步、等待和项目其他工作。`PeakAllocatedMemoryBytes` 是采样期间 Unity 分配器报告的已分配内存最高值。进程工作集和显存另测。
+- `MeanGcBytes` 来自 `GC Allocated In Frame`，覆盖整帧。GPU 帧耗时来自 `FrameTimingManager`，需目标平台支持并在 Player 中开启 Frame Timing Stats，结果可能延迟。读取均值或 P95 前先检查 `GcSamples` 和 `GpuSamples`。没有有效读数时样本数为 0，指标值为 -1。
+- 在相同场景、分辨率、图形接口和构建类型下多次运行。编辑器、无图形模式和图形播放器应分别记录。
+
 `FrameworkDiagnostics.Capture(root)` 读取根状态、启动步骤耗时、资源引用、AB 在途请求、场景作用域和 UI 面板计数。诊断计数是采样结果，判断服务可用性仍以根状态和实际调用结果为准。编辑器工具提供宏开关、配置面板、诊断窗口与日志自检。 [FrameworkDiagnostics.cs](../Composition/FrameworkDiagnostics.cs) · [日志自检](../../Editor/PLogger/PLoggerSelfCheck.cs) · [日志控制台回归](../../Tests/PlayMode/LogConsoleRegressionTests.cs)

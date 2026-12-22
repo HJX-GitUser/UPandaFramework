@@ -78,7 +78,9 @@ internal sealed class CoordinationHttpServer:IDisposable
                     string path=first.Split(' ')[1];if(path.Contains("slow"))await Task.Delay(500).ConfigureAwait(false);
                     byte[] body=Encoding.UTF8.GetBytes("{\"value\":1}");
                     byte[] header=Encoding.ASCII.GetBytes("HTTP/1.1 "+(path.Contains("fail")?"503 Unavailable":"200 OK")+"\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
-                    await stream.WriteAsync(header,0,header.Length).ConfigureAwait(false);await stream.WriteAsync(body,0,body.Length).ConfigureAwait(false);
+                    await stream.WriteAsync(header,0,header.Length).ConfigureAwait(false);
+                    int count = path == "/interrupted" ? body.Length / 2 : body.Length;
+                    await stream.WriteAsync(body,0,count).ConfigureAwait(false);
                 }
             }
             catch(IOException){}catch(ObjectDisposedException){}catch(SocketException){}
