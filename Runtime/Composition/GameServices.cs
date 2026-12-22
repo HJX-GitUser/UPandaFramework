@@ -230,14 +230,20 @@ namespace UPandaGF
         /// 单个组件抛异常会被隔离，不影响其余组件。</para>
         /// </summary>
         public static void Inject(this IGameServices services, GameObject root, IUIService ui = null)
+            => services.Inject(root, ui, null);
+
+        // 场景绑定时由根节点提供生命周期。用户回调可能同步发起关停，后续组件不能拿到即将释放的服务。
+        internal static void Inject(this IGameServices services, GameObject root, IUIService ui, StartupLifecycle lifecycle)
         {
             if (services == null || root == null) return;
             foreach (var behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
             {
+                if (lifecycle != null && lifecycle.State != StartupState.Ready) return;
                 if (behaviour == null) continue;
                 try
                 {
                     if (behaviour is IGameServicesConsumer consumer) consumer.Configure(services);
+                    if (lifecycle != null && lifecycle.State != StartupState.Ready) return;
                     if (ui != null && behaviour is IUIServiceConsumer uiConsumer) uiConsumer.ConfigureUi(ui);
                 }
                 catch (Exception e)

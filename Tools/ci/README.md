@@ -7,11 +7,11 @@
 | 项 | 说明 |
 | --- | --- |
 | Unity | 设置 `UNITY_PATH` 指向 `Unity.exe`（Windows）或 `Unity`（Linux/macOS）。CI 用 GameCI 镜像，无需手动安装。 |
-| 宿主工程 | 测试与构建必须在一个真实 Unity 工程里跑：本仓库是 UPM 包，不包含 `ProjectSettings`、测试场景和测试资源。宿主与框架分别检出到同级目录，使用未安装框架的独立验证工程。 |
+| 宿主工程 | Actions 默认在框架目录旁生成独立 Unity 工程。也可指定未安装框架的外部验证宿主。 |
 | License | CI 需要 `UNITY_LICENSE` secret（或 `UNITY_EMAIL` / `UNITY_PASSWORD` / `UNITY_SERIAL`）。本地已登录的编辑器不需要。 |
-| AB 产物 | 构建 Player 前，宿主工程的 `StreamingAssets/<LoadAssetPath>` 必须有 AB 与 `.manifest`；`method=Editor` 的工程不要求。 |
+| AB 产物 | 使用随包 AssetBundle 时，宿主的 `StreamingAssets/<LoadAssetPath>` 必须有 AB 与 `.manifest`。默认 Player 走 `NoAssetBundle`。`Editor` 模式无法用于 Player。 |
 
-PlayMode 回归依赖宿主工程里的测试场景/资源（`LifecycleFixtures`、`CoordinationFixtures` 等会读取 `Assets/Scenes` 与预构建 AB），因此不能在一个空工程里直接跑全量 PlayMode。
+PlayMode 的 `LifecycleFixtures`、`CoordinationFixtures` 等会生成临时 AB 和测试场景，结束时清理。临时 AB 按当前编辑器所在系统生成。使用一次性工程可隔离场景列表、资源导入和配置变更。
 
 ## 验证独立分包
 
@@ -19,15 +19,21 @@ PlayMode 回归依赖宿主工程里的测试场景/资源（`LifecycleFixtures`
 
 ## 验证两种安装方式
 
-将仓库和宿主分别检出到 `framework` 与 `host-project`。两种模式各使用一份干净的宿主，避免同一 GUID 被重复导入。以下命令从这两个目录的共同上级执行。
+将框架检出到 `framework`。从上级目录执行以下命令，分别创建两份独立宿主。已有独立验证宿主时可跳过生成步骤，并按实际路径运行对应安装命令。
 
 ```bash
 # 源码模式。镜像目录内的旧文件可能被移除，请使用专门的验证副本。
-bash framework/Tools/ci/sync-package.sh host-project framework
+python3 framework/Tools/ci/create_host.py host-assets --unity-version 2021.3.45f2c1 --install assets
+bash framework/Tools/ci/sync-package.sh host-assets framework
 
 # UPM 模式。在另一份宿主中运行，使用当前工作树，无需先发布。
-python3 framework/Tools/ci/configure_upm.py host-project framework
+python3 framework/Tools/ci/create_host.py host-upm --unity-version 2022.3.53f1c1 --install upm
+python3 framework/Tools/ci/configure_upm.py host-upm framework
 ```
+
+`create_host.py` 仅新建目录，不覆盖已有工程。测试宿主开启两套输入和编辑器回环 HTTP 测试。源码模式显式安装 `package.json` 中的依赖，UPM 模式由 Unity 解析包依赖。运行 `python3 -B Tools/ci/test_create_host.py` 可在框架根目录复核生成器。
+
+在创建源码宿主的命令后加 `--player` 可生成旧输入模式的构建宿主。同步框架后，用 Unity 的 `-buildTarget StandaloneWindows64 -executeMethod UPandaCIBuild.Build -quit` 调用专用入口，也支持 Android、WebGL。该入口保存带 `UPGameRoot` 的场景，检查自动生成的启动配置，调用 `FrameworkBuildPipeline` 并验证结果。它覆盖空工程集成和平台构建，业务场景、随包 AB 与运行时行为需另行验收。
 
 UPM 模式把相对 `Packages/manifest.json` 的 `file:../../framework` 加入 dependencies，并将 `com.upanda.framework` 加入 testables。保留其他包配置。两种模式都拒绝目录嵌套。UPM 模式不再向 run-tests 传入 `-PackagePath`，Bash 调用前取消 `PACKAGE_PATH` 环境变量。Git URL 安装还应另查 `Packages/packages-lock.json` 的来源与提交哈希。
 
@@ -44,7 +50,7 @@ UPM 模式把相对 `Packages/manifest.json` 的 `file:../../framework` 加入 d
 
 本地 Bash 测试默认总时限为 1800 秒，可设置 `UNITY_TIMEOUT_SECONDS`。完整 NUnit XML 写入后另有最多 60 秒退出时间，可用 `UNITY_EXIT_SECONDS` 缩短至 1–60 秒，始终受总时限约束。超时返回 124。`running` 表示仍在等待完整报告，`after-report` 表示报告已完成但进程没有及时退出。
 
-Windows 的 `run-tests.ps1` 支持 `-Graphics`，使用 Direct3D 11 复核无图形运行的问题。`invoke-unity.ps1` 在超时时尝试把阶段、进程 CPU 时间、内存与线程状态写到 `<日志路径>.timeout.json`。复跑使用新的输出路径，保留第一次失败的报告。Actions 使用 GameCI，执行时间由工作流控制。
+Windows 的 `run-tests.ps1` 支持 `-Graphics`，使用 Direct3D 11 复核无图形运行的问题。`invoke-unity.ps1` 在超时时尝试把阶段、报告结果、报告写完后的耗时与 CPU 增量、最近的日志里程碑、内存与线程状态写到 `<日志路径>.timeout.json`。复跑使用新的输出路径，保留第一次失败的报告。Actions 使用 GameCI，执行时间由工作流控制。
 
 PowerShell 脚本执行策略受限时，用 `powershell -ExecutionPolicy Bypass -File ...` 运行。
 
@@ -95,6 +101,8 @@ bash Tools/ci/build-player.sh Android /path/to/MyGame Build build-android.log
 
 同步脚本只在包根目录排除 `Library`、`Temp`、`Logs`、`obj`。内层同名目录可能包含实际 Unity 资产，包括体积云组件和材质，不能统一过滤。
 
+使用 PowerShell 构建脚本时，可添加 `-Development` 构建用于性能采样的开发版 Player。脚本只对本次命令传入 `-upandaDevelopment`。未指定时和菜单构建均保持正式包选项。记录采样时请注明构建类型，分别比较开发包和正式包的数据。
+
 本地构建会在 Unity 正常退出后检查输出。Actions 在归档前执行同样的 Bash 检查。也可以跳过 Unity，单独检查已生成的输出目录。
 
 ```powershell
@@ -124,25 +132,25 @@ bash Tools/ci/build-player.sh --check-only WebGL /path/to/MyGame Build/WebGL
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` 需要配置：
+`.github/workflows/ci.yml` 默认使用临时宿主。可按需配置以下选项。
 
-- 仓库变量 `UNITY_PROJECT_REPOSITORY`：宿主 Unity 工程仓库（`owner/repo`）。
+- 设置变量 `UNITY_PROJECT_REPOSITORY` 为 `owner/repo` 可切换到外部宿主。测试和构建均检出该工程。构建保留其场景列表、启动配置与框架原有平台入口，检出失败时不回退到临时宿主。
 - 私有宿主仓库需提供有读取权限的 `HOST_PROJECT_TOKEN`。Unity 授权见上方前置条件。
 - 若 GameCI 默认镜像没有对应的中国版编辑器，请配置 `UNITY_IMAGE_2021_3`、`UNITY_IMAGE_2022_3` 指向匹配版本的镜像。
 
 工作流行为：
 
 1. 校验 `package.json` / `CHANGELOG.md` 元数据，并执行 `check_asmdef_settings.py`（Diagnostics 必须自动引用，Samples/测试不得自动引用。另检查非示例运行时程序集对玩法、示例和相机适配器的反向依赖，Cinemachine 由适配器引用）；
-2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业一并编译示例。只统计指定的框架程序集，EditMode 至少 186 项通过，PlayMode 至少 461 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时检查 UI 面板配置。
+2. 对 Unity `2021.3.45f2c1` 与 `2022.3.53f1c1` 分别执行源码和本地 UPM 模式的 EditMode、PlayMode 测试。UPM 的 EditMode 作业一并编译示例。只统计指定的框架程序集，EditMode 至少 187 项通过，PlayMode 至少 479 项通过。EditMode 中的 `PackagePanelsPassValidation` 同时检查 UI 面板配置。
 3. 使用源码模式对每个平台（Windows / Android / WebGL）构建 Player 并归档 `Build/`，2022.3 额外构建一次 Windows；
 4. 测试 XML 与构建日志作为 artifact 上传；
 5. 测试结果由 `check-test-results` 判定，全跳过或不确定结果也失败。
 
-> 未配置宿主仓库时，`test` 作业会在检出前提示配置 `UNITY_PROJECT_REPOSITORY` 并失败，依赖测试成功的 `build` 作业会跳过；`package` 元数据校验仍可独立通过。
+> `package` 单独运行元数据和工具回归。`preflight` 仅判断授权配置是否齐全，缺少授权时明确失败，不运行 Unity 矩阵。实际授权和镜像可用性仍由 GameCI 验证。拉取请求只跑检查和测试，推送触发构建，手动运行可关闭 `runBuilds`。
 
 ## 中国版 Unity 镜像
 
-GameCI 官方镜像只覆盖国际版 Unity；中国版（`2021.3.45f2c1`、`2022.3.53f1c1` 这类带 `c1` 的版本）需要自建镜像并在工作流里指定：
+使用带 `c1` 的 Unity 编辑器时，应核对测试和构建镜像中的版本、许可及目标平台模块。可按下列步骤配置自建镜像。
 
 1. 用 Unity Hub 安装对应中国版编辑器与目标平台模块（Windows/Android/WebGL），为当前 `ubuntu-latest` 运行器制作 Linux 容器镜像（可参考 GameCI 的 `unityci/editor` 构建脚本）。
 2. 推送到可被 Actions 拉取的仓库（GHCR / 私有 registry，私有需配置 `docker login` 步骤）。
@@ -151,4 +159,4 @@ GameCI 官方镜像只覆盖国际版 Unity；中国版（`2021.3.45f2c1`、`202
    - `UNITY_IMAGE_2022_3`：例如 `ghcr.io/<owner>/unity-2022.3.53f1c1:latest`
 4. 工作流会把变量作为 `customImage` 传给 `game-ci/unity-test-runner` 与 `unity-builder`；**变量留空时使用 GameCI 默认镜像**（国际版）。
 
-> 镜像内需要包含对应平台的 PlaybackEngines（Android 还需 SDK/NDK/OpenJDK），否则 `build` 作业会在构建阶段失败。
+> 镜像需包含对应平台的 PlaybackEngines。`LifecycleFixtures` 使用 Windows x64 构建临时 AB，PlayMode 镜像也需支持该目标。Android 还需 SDK、NDK 和 OpenJDK。

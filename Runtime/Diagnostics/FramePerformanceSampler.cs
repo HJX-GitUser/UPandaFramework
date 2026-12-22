@@ -39,6 +39,7 @@ namespace UPandaGF
         private int lastFrame = -1;
         private int count, gpuCount, gcCount;
         private long allocated, peak;
+        private ulong lastGpuTimestamp;
         private bool disposed;
 
         public FramePerformanceSampler(int capacity = 240, bool captureGpu = false)
@@ -70,11 +71,24 @@ namespace UPandaGF
                 FrameTimingManager.CaptureFrameTimings();
                 if (FrameTimingManager.GetLatestTimings(1, timings) > 0)
                 {
-                    double duration = timings[0].gpuFrameTime;
-                    if (duration > 0 && !double.IsInfinity(duration)) gpu[gpuCount++] = duration;
+#if UNITY_2022_2_OR_NEWER
+                    ulong timestamp = timings[0].frameStartTimestamp;
+#else
+                    ulong timestamp = timings[0].cpuTimeFrameComplete;
+#endif
+                    RecordGpuTiming(gpu, timestamp, timings[0].gpuFrameTime);
                 }
             }
             return true;
+        }
+
+        // 读取端可能连续多帧得到同一条延迟结果。没有时间戳的平台继续接受有效读数。
+        private void RecordGpuTiming(double[] samples, ulong timestamp, double duration)
+        {
+            if (!(duration > 0) || double.IsInfinity(duration)) return;
+            if (timestamp != 0 && timestamp == lastGpuTimestamp) return;
+            lastGpuTimestamp = timestamp;
+            samples[gpuCount++] = duration;
         }
 
         /// <summary>按最近秩法计算分位数。统计不依赖采样顺序，无需复制窗口。</summary>

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Diagnostics;
-using System.IO;
 using System.Text;
 using System.Threading;
 using UnityEngine;
@@ -43,6 +42,14 @@ namespace UPandaGF
 
 #if OPEN_PLOG
         private static PLogHelper fileHelper;
+
+        private static void StopFileHelper()
+        {
+            if (fileHelper == null) return;
+            fileHelper.StopSafely();
+            UnityEngine.Object.Destroy(fileHelper.gameObject);
+            fileHelper = null;
+        }
 #endif
 
         /// <summary>所有构建都应用过滤和格式设置。普通日志、警告和文件模块仍由 OPEN_PLOG 控制。</summary>
@@ -53,29 +60,27 @@ namespace UPandaGF
 
 #if OPEN_PLOG
             // 重建根节点时停止上一次创建的常驻写入器，避免重复订阅或继续写入旧路径。
-            if (fileHelper != null)
-            {
-                fileHelper.StopSafely();
-                UnityEngine.Object.Destroy(fileHelper.gameObject);
-                fileHelper = null;
-            }
+            StopFileHelper();
             Log("日志系统初始化...");
             if (!cfg.logSave) return;
 
-            if (cfg.saveOverwrite) Log($"<color=yellow>日志覆盖:</color>{cfg.logFileSavePath}{cfg.LogFileName}");
-            else Log($"<color=yellow>日志输出路径:</color>{cfg.logFileSavePath}{cfg.LogFileName}");
-
-            // 修复：原实现这里没有任何异常保护，目录不可写/文件被占用会让 InitLog 直接中断
             try
             {
                 GameObject logObj = new GameObject("LogHelper");
                 GameObject.DontDestroyOnLoad(logObj);
                 fileHelper = logObj.AddComponent<PLogHelper>();
                 fileHelper.InitLogFileModule(cfg.logFileSavePath, cfg.LogFileName);
+                if (!fileHelper.IsRunning)
+                {
+                    StopFileHelper();
+                    return;
+                }
+                Log($"<color=yellow>{(cfg.saveOverwrite ? "日志覆盖" : "日志输出路径")}:</color>{fileHelper.LogFilePath}");
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogError($"[PLogger] 日志文件模块初始化失败，已跳过文件落盘：{e}");
+                StopFileHelper();
+                UnityEngine.Debug.LogWarning($"[PLogger] 日志文件模块初始化失败，已跳过文件落盘：{e.Message}");
             }
 #endif
         }

@@ -24,6 +24,7 @@ namespace UPandaGF
         private Thread thread;
 #endif
         private volatile bool running;
+        private volatile Exception writeFailure;
         private bool cooperative, disposed;
         public bool IsRunning => running;
         public bool UsesBackgroundThread => running && !cooperative;
@@ -33,13 +34,12 @@ namespace UPandaGF
         public void InitLogFileModule(string savePath, string logfineName)
         {
             if (disposed) return;
-            string path;
-            try { path = Path.GetFullPath(Path.Combine(savePath, logfineName)); }
-            catch (Exception e) { Debug.LogError("[PLogger] 日志路径无效：" + e.Message); return; }
-            if (running && LogFilePath == path) return;
-            StopSafely();
             try
             {
+                string directory = LogConfig.ResolveLogPath(savePath);
+                string path = Path.GetFullPath(Path.Combine(directory, logfineName));
+                if (running && LogFilePath == path) return;
+                StopSafely();
                 Directory.CreateDirectory(Path.GetDirectoryName(path)); writer = new StreamWriter(path);
                 writer.WriteLine($"=== 日志开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss} 平台 {Application.platform} 版本 {Application.version} ==="); writer.Flush(); LogFilePath = path;
                 cooperative = !useBackgroundThread;
@@ -51,19 +51,27 @@ namespace UPandaGF
                 if (!cooperative) { thread = new Thread(FileLogThread) { IsBackground = true, Name = "PLogFileWriter" }; thread.Start(); }
 #endif
             }
-            catch (Exception e) { StopSafely(); Debug.LogError("[PLogger] 日志文件初始化失败：" + e.Message); }
+            catch (Exception e)
+            {
+                // 更换目录失败时也要关停之前的写入器，避免把新会话的日志写到旧文件。
+                StopSafely();
+                LogFilePath = null;
+                Debug.LogWarning("[PLogger] 日志文件初始化失败，已跳过文件落盘：" + e.Message);
+            }
         }
         private void LateUpdate()
         {
+            if (writeFailure != null) { StopSafely(); return; }
             if (!running || !cooperative) return;
             try { Drain(Math.Max(1, logsPerFrame)); }
-            catch (Exception e) { StopSafely(); Debug.LogWarning("[PLogger] 日志写入停止：" + e.Message); }
+            catch (Exception e) { writeFailure = e; StopSafely(); }
         }
         public void FileLogThread()
         {
 #if !UNITY_WEBGL || UNITY_EDITOR
             try { while (running) { wake.WaitOne(200); wake.Reset(); if (running) Drain(int.MaxValue); } }
-            catch (Exception e) { Debug.LogWarning("[PLogger] 日志写线程停止：" + e.Message); }
+            // 主线程负责退订和关闭文件，避免写线程把故障警告重新排入自己的队列。
+            catch (Exception e) { writeFailure = e; }
             finally { running = false; }
 #endif
         }
@@ -76,7 +84,7 @@ namespace UPandaGF
                 while (count++ < maximum && queue.TryDequeue(out data))
                 {
                     string label = data.type == LogType.Warning ? "Warning >>> " : data.type == LogType.Log ? "Log >>> " : "Error >>> ";
-                    writer.Write(label); writer.WriteLine(Strip(data.log)); writer.WriteLine(data.trace); writer.WriteLine();
+                    writer.Write(label); writer.WriteLine(StripRichText(data.log)); writer.WriteLine(data.trace); writer.WriteLine();
                 }
                 writer.Flush();
             }
@@ -106,9 +114,22 @@ namespace UPandaGF
             if (thread != null && thread.IsAlive && thread != Thread.CurrentThread) thread.Join(500);
             thread = null;
 #endif
-            try { Drain(int.MaxValue); }
-            catch (Exception) { }
-            lock (writerLock) { try { writer?.Dispose(); } catch (Exception) { } writer = null; }
+            if (writer == null) return;
+            try { if (writeFailure == null) Drain(int.MaxValue); }
+            catch (Exception e) { writeFailure = e; }
+            lock (writerLock)
+            {
+                try { writer.Dispose(); }
+                catch (Exception e) { writeFailure = e; }
+                writer = null;
+            }
+            if (writeFailure != null)
+            {
+                while (queue.TryDequeue(out _)) DroppedCount++;
+                string reason = writeFailure.Message;
+                writeFailure = null;
+                Debug.LogWarning("[PLogger] 日志写入停止：" + reason);
+            }
 #if UNITY_WEBGL && !UNITY_EDITOR
             if (LogFilePath != null) _ = FlushBrowser();
 #endif
@@ -118,7 +139,7 @@ namespace UPandaGF
         { try { await PlatformStorage.FlushAsync(); } catch (Exception e) { Debug.LogWarning("[PLogger] 浏览器日志尚未持久化：" + e.Message); } }
 #endif
         private static string Limit(string text) => text == null || text.Length <= MaximumText ? text : text.Substring(0, MaximumText) + "…";
-        private static string Strip(string text) => string.IsNullOrEmpty(text) || text.IndexOf('<') < 0 ? text : RichTextTag.Replace(text, string.Empty);
+        private static string StripRichText(string text) => string.IsNullOrEmpty(text) || text.IndexOf('<') < 0 ? text : RichTextTag.Replace(text, string.Empty);
         private void OnDisable() { StopSafely(); }
         private void OnApplicationQuit() { StopSafely(); }
         private void OnDestroy()

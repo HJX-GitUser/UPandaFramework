@@ -581,6 +581,39 @@ namespace UPandaGF.Tests
         }
 
         [UnityTest]
+        public IEnumerator CopyOpenPanelsReusesHandlesOnlyWithinOneGeneration()
+        {
+            var buffer = new List<UIPanelHandle>();
+            Assert.Throws<ArgumentNullException>(() => ui.CopyOpenPanelsTo(null));
+            var open = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(open);
+            ui.CopyOpenPanelsTo(buffer);
+            Assert.AreEqual(1, buffer.Count);
+            var original = buffer[0];
+            Assert.AreSame(open.Result.Panel, original.Panel);
+            ui.CopyOpenPanelsTo(buffer, E_UI_Layer.Popup);
+            Assert.AreEqual(0, buffer.Count);
+            ui.CopyOpenPanelsTo(buffer, E_UI_Layer.Main);
+            Assert.AreSame(original, buffer[0]);
+            var snapshot = ui.GetOpenPanels();
+            ui.ClosePanel(typeof(Phase2MainPanel));
+            ui.CopyOpenPanelsTo(buffer);
+            Assert.AreEqual(0, buffer.Count);
+            Assert.AreEqual(1, snapshot.Count);
+            Assert.IsFalse(original.IsOpen);
+
+            var reopened = ui.OpenAsync<Phase2MainPanel>();
+            if (!reopened.IsCompleted) assets.Next().SetResult(prefab);
+            yield return Wait(reopened);
+            ui.CopyOpenPanelsTo(buffer);
+            Assert.AreEqual(1, buffer.Count);
+            Assert.AreNotSame(original, buffer[0]);
+            Assert.IsFalse(original.IsOpen);
+            Assert.IsTrue(buffer[0].IsOpen);
+        }
+
+        [UnityTest]
         public IEnumerator ClearingLegacyPanelFieldCannotInterruptModalClose()
         {
             var popup = ui.OpenAsync<Phase2PopupPanel>();

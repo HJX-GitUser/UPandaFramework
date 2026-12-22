@@ -15,13 +15,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
-  UNITY_VERSION: 2021.3.45f2c1
   PACKAGE_PATH: ${{ github.workspace }}/framework
 
 jobs:
   package:
-    name: 包元数据
+    name: 包元数据、宿主与工具回归
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,12 +43,33 @@ jobs:
         run: python3 Tools/ci/test_check_results.py
       - name: 验证包安装、重复依赖和目录边界
         run: python3 Tools/ci/test_package_install.py
+      - name: 验证临时宿主、包依赖和构建入口
+        run: python3 -B Tools/ci/test_create_host.py
       - name: 验证核心包与独立扩展的程序集、资产和依赖
         run: python3 -B Tools/ci/test_export_upm.py
 
+  preflight:
+    name: Unity 运行条件
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检查镜像设置
+        if: vars.UNITY_IMAGE_2021_3 == '' || vars.UNITY_IMAGE_2022_3 == ''
+        run: echo "::warning::请确认 GameCI 默认镜像支持矩阵中的中国版 Unity。缺少镜像时需设置 UNITY_IMAGE_2021_3 和 UNITY_IMAGE_2022_3。"
+      - name: 检查 Unity 授权配置
+        env:
+          LICENSE_CONFIGURED: ${{ secrets.UNITY_LICENSE != '' || (secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' && secrets.UNITY_SERIAL != '') }}
+        run: |
+          if [ "$LICENSE_CONFIGURED" != true ]; then
+            echo "::error::未提供 Unity 授权。请配置 UNITY_LICENSE，或同时配置 UNITY_EMAIL、UNITY_PASSWORD、UNITY_SERIAL。Unity 测试与构建未执行。"
+            exit 1
+          fi
+
   test:
     name: 测试 · ${{ matrix.install }} · ${{ matrix.unityVersion }} · ${{ matrix.testMode }}
-    needs: package
+    needs: [package, preflight]
+    permissions:
+      contents: read
+      checks: write
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -56,28 +79,32 @@ jobs:
         install: [ assets, upm ]
         testMode: [ editmode, playmode ]
         include:
+          - unityVersion: '2021.3.45f2c1'
+            imageSetting: UNITY_IMAGE_2021_3
+          - unityVersion: '2022.3.53f1c1'
+            imageSetting: UNITY_IMAGE_2022_3
           - testMode: editmode
-            minTests: 186
+            minTests: 187
             assembly: UPandaGF.Tests.EditMode
           - testMode: playmode
-            minTests: 461
+            minTests: 479
             assembly: UPandaGF.Tests
     steps:
-      - name: 要求已配置宿主工程
-        run: |
-          if [ -z "${{ vars.UNITY_PROJECT_REPOSITORY }}" ]; then
-            echo "::error::请设置仓库变量 UNITY_PROJECT_REPOSITORY（宿主 Unity 工程仓库，owner/repo）"
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           path: framework
+          persist-credentials: false
       - name: 检出宿主 Unity 工程
+        if: vars.UNITY_PROJECT_REPOSITORY != ''
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.UNITY_PROJECT_REPOSITORY }}
           token: ${{ secrets.HOST_PROJECT_TOKEN || github.token }}
           path: host-project
+          persist-credentials: false
+      - name: 生成独立测试宿主
+        if: vars.UNITY_PROJECT_REPOSITORY == ''
+        run: python3 framework/Tools/ci/create_host.py host-project --unity-version "${{ matrix.unityVersion }}" --install "${{ matrix.install }}"
       - name: 同步源码到宿主工程
         if: matrix.install == 'assets'
         run: bash framework/Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
@@ -103,7 +130,7 @@ jobs:
           testMode: ${{ matrix.testMode }}
           customParameters: -assemblyNames ${{ matrix.assembly }}
           # 中国版 Unity 需要自建镜像；未设置变量时走 GameCI 默认镜像。
-          customImage: ${{ matrix.unityVersion == '2021.3.45f2c1' && vars.UNITY_IMAGE_2021_3 || vars.UNITY_IMAGE_2022_3 }}
+          customImage: ${{ vars[matrix.imageSetting] }}
           artifactsPath: test-results/${{ matrix.install }}-${{ matrix.unityVersion }}-${{ matrix.testMode }}
           githubToken: ${{ secrets.GITHUB_TOKEN }}
       - name: 结果校验（通过数须达到基线，跳过不计入）
@@ -120,7 +147,7 @@ jobs:
   build:
     name: 构建 · ${{ matrix.target }}
     needs: test
-    if: github.event_name != 'pull_request' || inputs.runBuilds
+    if: github.event_name == 'push' || inputs.runBuilds
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -128,27 +155,37 @@ jobs:
       matrix:
         include:
           - unityVersion: '2021.3.45f2c1'
+            imageSetting: UNITY_IMAGE_2021_3
             target: StandaloneWindows64
             buildMethod: UPandaGF.GFEditor.FrameworkBuildPipeline.BuildWindows64
           - unityVersion: '2021.3.45f2c1'
+            imageSetting: UNITY_IMAGE_2021_3
             target: Android
             buildMethod: UPandaGF.GFEditor.FrameworkBuildPipeline.BuildAndroid
           - unityVersion: '2021.3.45f2c1'
+            imageSetting: UNITY_IMAGE_2021_3
             target: WebGL
             buildMethod: UPandaGF.GFEditor.FrameworkBuildPipeline.BuildWebGL
           - unityVersion: '2022.3.53f1c1'
+            imageSetting: UNITY_IMAGE_2022_3
             target: StandaloneWindows64
             buildMethod: UPandaGF.GFEditor.FrameworkBuildPipeline.BuildWindows64
     steps:
       - uses: actions/checkout@v4
         with:
           path: framework
+          persist-credentials: false
       - name: 检出宿主 Unity 工程
+        if: vars.UNITY_PROJECT_REPOSITORY != ''
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.UNITY_PROJECT_REPOSITORY }}
           token: ${{ secrets.HOST_PROJECT_TOKEN || github.token }}
           path: host-project
+          persist-credentials: false
+      - name: 生成独立 Player 宿主
+        if: vars.UNITY_PROJECT_REPOSITORY == ''
+        run: python3 framework/Tools/ci/create_host.py host-project --unity-version "${{ matrix.unityVersion }}" --install assets --player
       - name: 同步包到宿主工程
         run: bash framework/Tools/ci/sync-package.sh host-project "$PACKAGE_PATH"
       - name: 构建 Player
@@ -163,8 +200,8 @@ jobs:
           unityVersion: ${{ matrix.unityVersion }}
           targetPlatform: ${{ matrix.target }}
           # 中国版 Unity 需要自建镜像；未设置变量时走 GameCI 默认镜像。
-          customImage: ${{ matrix.unityVersion == '2021.3.45f2c1' && vars.UNITY_IMAGE_2021_3 || vars.UNITY_IMAGE_2022_3 }}
-          buildMethod: ${{ matrix.buildMethod }}
+          customImage: ${{ vars[matrix.imageSetting] }}
+          buildMethod: ${{ vars.UNITY_PROJECT_REPOSITORY != '' && matrix.buildMethod || 'UPandaCIBuild.Build' }}
           buildPath: Build
           allowDirtyBuild: true
       - name: 检查 Player 必需文件

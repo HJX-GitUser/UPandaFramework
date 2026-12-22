@@ -25,6 +25,7 @@ class CheckResultsTests(unittest.TestCase):
             probe = host / "probe.ps1"
             probe.write_text("""
 function Start-Process {
+    Set-Content test.log '[Licensing::IpcConnector] License Client channel disconnected successfully.'
     $options = @{FilePath=(Get-Process -Id $PID).Path; ArgumentList='-NoProfile -Command "Start-Sleep 15"'; PassThru=$true}
     if ($env:OS -eq 'Windows_NT') { $options.WindowStyle = 'Hidden' }
     Microsoft.PowerShell.Management\\Start-Process @options
@@ -38,6 +39,10 @@ exit $code
             details = json.loads((host / "test.log.timeout.json").read_text(encoding="utf-8-sig"))
             self.assertEqual(details["phase"], "after-report")
             self.assertEqual(details["device"], "-force-d3d11")
+            self.assertGreaterEqual(details["afterReportSeconds"], 1)
+            self.assertGreaterEqual(details["afterReportCpuSeconds"], 0)
+            self.assertEqual(details["lastMilestone"], "license-disconnected")
+            self.assertEqual(details["reportResult"], "Passed")
             self.assertEqual((host / "result.xml").read_text(), report(1))
 
     def test_bash_stalled_after_report_fails_without_waiting_for_job_timeout(self):

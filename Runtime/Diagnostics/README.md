@@ -61,7 +61,9 @@ services.Log.LogException(exception);
 
 ## 文件输出
 
-启用当前目标的 `OPEN_PLOG` 和 `logSave` 后，`PLogger` 将 `logFileSavePath` 原样交给 `PLogHelper`。当前默认值 `Output Log/` 由 `Path.GetFullPath` 相对进程工作目录解析。诊断页展示的 `PLogHelper.LogFilePath` 是实际位置，按 `LogConfig.LogFileSavePath` 推导的目录可能不同。移动端还需确认目录可写。`PLogHelper` 用有界队列接收线程日志，常规平台由后台线程写入，WebGL 使用每帧处理预算。停止时会尝试退订、排空并关闭文件。 [PLogger.cs](PLogger.cs) · [PLogHelper.cs](PLogHelper.cs) · [平台存储](../Assets/AssetsMgr/README.md)
+启用当前目标的 `OPEN_PLOG` 和 `logSave` 后，`LogConfig.LogFileSavePath` 和文件写入器使用同一套路径规则。自 0.9.11 起，默认目录为 `Application.persistentDataPath/Output Log/`。相对目录都从 `Application.persistentDataPath` 开始解析，绝对目录保留原位置。以前从进程工作目录采集文件的脚本需更新，旧日志不会自动搬迁。诊断页优先显示 `PLogHelper.LogFilePath`，这是当前文件的实际路径。
+
+目录无效、无写权限或文件被占用时会停止原写入器并输出警告。其他日志输出和根节点启动仍可继续。修复目录后重新初始化即可恢复。`PLogHelper` 使用有界队列接收线程日志，常规平台由后台线程写入，WebGL 使用每帧处理预算。停止时会尝试退订、排空并关闭文件。 [PLogger.cs](PLogger.cs) · [PLogHelper.cs](PLogHelper.cs) · [平台存储](../Assets/AssetsMgr/README.md)
 
 文件输出辅助对象独立常驻。再次调用 `PLogger.InitLog` 会停止并释放上次由它创建的文件监听者，再按当前设置决定是否启动文件输出。
 
@@ -70,9 +72,13 @@ services.Log.LogException(exception);
 | 面板 | 使用方式 | 数据路径 |
 | --- | --- | --- |
 | 日志控制台 | 在 `UPGameRoot` Inspector 打开“启动日志窗口”，保存场景后自动创建 `logConsole`；运行时点 FPS 按钮或调用 `root.logConsole.Show()`（先确认根实例和控制台均已就绪）。 | 直接捕获 Unity 日志，有独立队列、日志保留预算与框架诊断页。 |
-| uGUI 日志面板 | 使用 `UPandaGF → 日志系统 → UGUI日志面板创建器` 生成预制体，按面板需要设置日志文件路径。 | 可跟读日志文件并展示、过滤、导出。大量积压会在一次更新中取走队列并重建文本，适合调试。 |
+| uGUI 日志面板 | 使用 `UPandaGF → 日志系统 → UGUI日志面板创建器` 生成预制体。通过 `SetLogFilePath` 可指定要跟读的文件，相对路径同样从 `Application.persistentDataPath` 开始解析。 | 可同时接收 Unity 回调和文件行。按帧处理队列，支持筛选、复制和导出保留的历史。 |
 
-`EnableDebugModel` 管理根节点下的控制台和 `root.logConsole` 显式引用的实例。关闭后停止日志订阅，禁止错误自动弹出、快捷键和手动打开。`showFPS` 可在编辑器单独显示帧率文字。独立挂载的控制台和 uGUI 面板各自管理显示。uGUI 面板默认快捷键为 `Ctrl + F12`，使用旧输入接口，仅启用新 Input System 时需另行接入。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
+`EnableDebugModel` 管理根节点下的控制台和 `root.logConsole` 显式引用的实例。关闭后停止日志订阅，禁止错误自动弹出、快捷键和手动打开。`showFPS` 可在编辑器单独显示帧率文字。独立挂载的控制台和 uGUI 面板各自管理显示。 [日志控制台](../Composition/LogConsole/README.md) · [uGUI 面板](UGUIDebug/LogListenerManager.cs)
+
+- uGUI 面板默认快捷键为 `Ctrl + F12`，支持旧输入和新 Input System。Both 模式优先使用新键盘后端。管理器与面板绑定在同一对象时，隐藏会通过 `CanvasGroup` 关闭交互，快捷键仍然生效。
+- `maximumQueuedLogs` 默认 4096，队满时淘汰最旧消息。`logsPerFrame` 默认 128，限制每次 Update 消费的条数。`PendingCount`、`DroppedCount` 分别表示待处理条数和因队满被丢弃的条数。`ClearLogs()` 清空队列、历史与计数。
+- `maxLogLines` 限制历史条数，`maxDisplayLines` 限制显示条数。原文和堆栈各截到 15000 字符，渲染时另限制整段文本长度。UI 仅在面板可见时按 `updateInterval` 刷新，筛选不会删除历史。 [路径、队列与快捷键回归](../../Tests/PlayMode/LogOutputAndListenerTests.cs)
 
 ## 诊断和验证
 
@@ -95,7 +101,7 @@ using (var sampler = new UPandaGF.FramePerformanceSampler(180, captureGpu: true)
 
 - 同一帧重复采样或窗口已满时返回 `false`。`Snapshot()` 在已有数组中排序，按最近秩法返回 P50、P95 和最慢帧。建议在采样完成后读出，避免把排序耗时混入窗口。
 - 帧间隔使用 `Time.unscaledDeltaTime`，包含同步、等待和项目其他工作。`PeakAllocatedMemoryBytes` 是采样期间 Unity 分配器报告的已分配内存最高值。进程工作集和显存另测。
-- `MeanGcBytes` 来自 `GC Allocated In Frame`，覆盖整帧。GPU 帧耗时来自 `FrameTimingManager`，需目标平台支持并在 Player 中开启 Frame Timing Stats，结果可能延迟。读取均值或 P95 前先检查 `GcSamples` 和 `GpuSamples`。没有有效读数时样本数为 0，指标值为 -1。
+- `MeanGcBytes` 来自 `GC Allocated In Frame`，覆盖整帧。GPU 帧耗时来自 `FrameTimingManager`，需目标平台支持并在 Player 中开启 Frame Timing Stats，结果可能延迟。相邻读数具有相同的非零时间戳时只计一次。正式包没有 GC 读数时，可使用[开发包参数](../../Tools/ci/README.md)另行测量，并注明构建类型。读取均值或 P95 前先检查 `GcSamples` 和 `GpuSamples`。没有有效读数时样本数为 0，指标值为 -1。
 - 在相同场景、分辨率、图形接口和构建类型下多次运行。编辑器、无图形模式和图形播放器应分别记录。
 
 `FrameworkDiagnostics.Capture(root)` 读取根状态、启动步骤耗时、资源引用、AB 在途请求、场景作用域和 UI 面板计数。诊断计数是采样结果，判断服务可用性仍以根状态和实际调用结果为准。编辑器工具提供宏开关、配置面板、诊断窗口与日志自检。 [FrameworkDiagnostics.cs](../Composition/FrameworkDiagnostics.cs) · [日志自检](../../Editor/PLogger/PLoggerSelfCheck.cs) · [日志控制台回归](../../Tests/PlayMode/LogConsoleRegressionTests.cs)

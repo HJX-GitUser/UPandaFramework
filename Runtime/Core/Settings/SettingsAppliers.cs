@@ -236,6 +236,17 @@ namespace UPandaGF
     /// </summary>
     public static class DisplayResolutionResolver
     {
+        /// <summary>存档沿用整数 Hz。只在展示和匹配时取整，应用模式时保留原始分数。</summary>
+        public static int GetRefreshRateHz(Resolution resolution)
+        {
+#if UNITY_2022_2_OR_NEWER
+            RefreshRate rate = resolution.refreshRateRatio;
+            return rate.denominator == 0 ? 0 : (int)Math.Round(rate.value, MidpointRounding.AwayFromZero);
+#else
+            return resolution.refreshRate;
+#endif
+        }
+
         public static bool TryResolve(int width, int height, int refreshRate,
             Resolution[] available, out Resolution resolved)
         {
@@ -255,9 +266,9 @@ namespace UPandaGF
 
                 if (candidate.width == width && candidate.height == height)
                 {
-                    int delta = refreshRate <= 0 ? 0 : Math.Abs(candidate.refreshRate - refreshRate);
+                    int delta = refreshRate <= 0 ? 0 : Math.Abs(GetRefreshRateHz(candidate) - refreshRate);
                     if (!hasExact || delta < bestExactRefreshDelta
-                        || (delta == bestExactRefreshDelta && candidate.refreshRate > bestExact.refreshRate))
+                        || (delta == bestExactRefreshDelta && GetRefreshRateHz(candidate) > GetRefreshRateHz(bestExact)))
                     {
                         hasExact = true;
                         bestExact = candidate;
@@ -267,7 +278,7 @@ namespace UPandaGF
                 }
 
                 long sizeDelta = Math.Abs((long)candidate.width - width) + Math.Abs((long)candidate.height - height);
-                long refreshDelta = refreshRate <= 0 ? 0 : Math.Abs(candidate.refreshRate - refreshRate);
+                long refreshDelta = refreshRate <= 0 ? 0 : Math.Abs(GetRefreshRateHz(candidate) - refreshRate);
                 long score = sizeDelta * 1000L + refreshDelta;
                 if (score < bestNearScore)
                 {
@@ -329,7 +340,11 @@ namespace UPandaGF
             {
                 width = targetWidth,
                 height = targetHeight,
+#if UNITY_2022_2_OR_NEWER
+                refreshRateRatio = new RefreshRate { numerator = (uint)Math.Max(0, display.refreshRate), denominator = 1 }
+#else
                 refreshRate = display.refreshRate
+#endif
             };
             Resolution resolved;
             if (display.width > 0 && display.height > 0
@@ -338,22 +353,26 @@ namespace UPandaGF
             {
                 target = resolved;
                 if (target.width != display.width || target.height != display.height
-                    || (display.refreshRate > 0 && target.refreshRate != display.refreshRate))
+                    || (display.refreshRate > 0 && DisplayResolutionResolver.GetRefreshRateHz(target) != display.refreshRate))
                 {
                     if (log != null)
                         log.Warning("[Settings] 请求分辨率 " + display.width + "×" + display.height + "@" +
                                     display.refreshRate + " 不受支持，改用 " + target.width + "×" + target.height +
-                                    "@" + target.refreshRate + "。");
+                                    "@" + DisplayResolutionResolver.GetRefreshRateHz(target) + "。");
                     // 把实际生效的合法值写回数据，面板/下次启动不再显示一个不存在的模式。
                     display.width = target.width;
                     display.height = target.height;
-                    display.refreshRate = target.refreshRate;
+                    display.refreshRate = DisplayResolutionResolver.GetRefreshRateHz(target);
                 }
             }
 
             try
             {
+#if UNITY_2022_2_OR_NEWER
+                Screen.SetResolution(target.width, target.height, ToFullScreenMode(display.mode), target.refreshRateRatio);
+#else
                 Screen.SetResolution(target.width, target.height, ToFullScreenMode(display.mode), target.refreshRate);
+#endif
                 ScheduleVerify(target.width, target.height);
             }
             catch (Exception exception)
@@ -365,7 +384,7 @@ namespace UPandaGF
                 display.width = 1280;
                 display.height = 720;
                 display.refreshRate = 0;
-                try { Screen.SetResolution(1280, 720, FullScreenMode.Windowed, 0); }
+                try { Screen.SetResolution(1280, 720, FullScreenMode.Windowed); }
                 catch (Exception) { }
             }
         }
@@ -413,7 +432,7 @@ namespace UPandaGF
                 log.Error("[Settings] 分辨率未生效：请求 " + width + "×" + height +
                           "，实际 " + Screen.width + "×" + Screen.height + "，回退窗口化 1280×720。");
             SettingsSafeMode.Default.RecordFailure();
-            try { Screen.SetResolution(1280, 720, FullScreenMode.Windowed, 0); }
+            try { Screen.SetResolution(1280, 720, FullScreenMode.Windowed); }
             catch (Exception) { }
         }
     }

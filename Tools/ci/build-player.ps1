@@ -7,6 +7,7 @@
     [string]$PackagePath = '',
     [int]$TimeoutSeconds = 3600,
     [switch]$SkipWarmup,
+    [switch]$Development,
     [switch]$CheckOnly
 )
 
@@ -64,8 +65,10 @@ if ($PackagePath) {
 
 $env:UPANDA_BUILD_TARGET = $Target
 $env:UPANDA_BUILD_OUTPUT = $OutputPath
+$buildArgs = @('-buildTarget', $Target, '-executeMethod', 'UPandaGF.GFEditor.FrameworkBuildPipeline.BuildFromCommandLine')
+if ($Development) { $buildArgs += '-upandaDevelopment' }
 $exitCode = & (Join-Path $PSScriptRoot 'invoke-unity.ps1') -UnityPath $UnityPath -ProjectPath $project -LogFile $logFull `
-    -Arguments @('-buildTarget', $Target, '-executeMethod', 'UPandaGF.GFEditor.FrameworkBuildPipeline.BuildFromCommandLine') -TimeoutSeconds $TimeoutSeconds
+    -Arguments $buildArgs -TimeoutSeconds $TimeoutSeconds
 
 if ($exitCode -ne 0) {
     if (Test-Path $logFull) {

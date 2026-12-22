@@ -174,8 +174,44 @@ public class ReplayPerformanceTests
     }
     [Test] public void RigidbodyAndGlobalPhysicsRestoreAfterPlaybackDisable()
     {
-        bool physics = Physics.autoSimulation; var manager = Manager(); var tr = Go().transform; var rb = tr.gameObject.AddComponent<Rigidbody>(); manager.RegisterTarget(tr); manager.StartRecording(); manager.StopRecording(); manager.StartPlayback();
-        Assert.IsTrue(rb.isKinematic); Assert.IsFalse(Physics.autoSimulation); manager.enabled = false; Assert.IsFalse(rb.isKinematic); Assert.AreEqual(physics, Physics.autoSimulation);
+#if UNITY_2022_2_OR_NEWER
+        var previous = Physics.simulationMode;
+        Physics.simulationMode = SimulationMode.Update;
+#else
+        bool previous = Physics.autoSimulation;
+#endif
+        var manager = Manager();
+        try
+        {
+            var tr = Go().transform;
+            var rb = tr.gameObject.AddComponent<Rigidbody>();
+            manager.RegisterTarget(tr);
+            manager.StartRecording();
+            manager.StopRecording();
+            manager.StartPlayback();
+            Assert.IsTrue(rb.isKinematic);
+#if UNITY_2022_2_OR_NEWER
+            Assert.AreEqual(SimulationMode.Script, Physics.simulationMode);
+#else
+            Assert.IsFalse(Physics.autoSimulation);
+#endif
+            manager.enabled = false;
+            Assert.IsFalse(rb.isKinematic);
+#if UNITY_2022_2_OR_NEWER
+            Assert.AreEqual(SimulationMode.Update, Physics.simulationMode);
+#else
+            Assert.AreEqual(previous, Physics.autoSimulation);
+#endif
+        }
+        finally
+        {
+            manager.enabled = false;
+#if UNITY_2022_2_OR_NEWER
+            Physics.simulationMode = previous;
+#else
+            Physics.autoSimulation = previous;
+#endif
+        }
     }
     [UnityTest] public IEnumerator SamplingRateLimitsCaptureWhileMovementContinues()
     {

@@ -126,6 +126,20 @@ public class P1ScopeAndInputTests
         Assert.AreEqual(3, sampler.Snapshot().Samples);
     }
 
+    [Test] public void GpuSamplerRejectsDuplicateOrInvalidFrameTimings()
+    {
+        using var sampler = new FramePerformanceSampler(6);
+        var record = typeof(FramePerformanceSampler).GetMethod("RecordGpuTiming", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.IsNotNull(record);
+        double[] samples = new double[6];
+        foreach (var pair in new[] { (1UL, 0d), (1UL, 4d), (1UL, 70d), (2UL, double.NaN),
+                                     (2UL, double.PositiveInfinity), (3UL, 7d) })
+            record.Invoke(sampler, new object[] { samples, pair.Item1, pair.Item2 });
+        Assert.AreEqual(4d, samples[0]);
+        Assert.AreEqual(7d, samples[1]);
+        Assert.AreEqual(0d, samples[2]);
+    }
+
     [Test] public void VehicleOrbitUsesGameplayAxesAndStopsWithPauseOrMenu()
     {
         var vehicle = new GameObject("Orbit test");

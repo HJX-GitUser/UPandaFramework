@@ -1,6 +1,13 @@
-# 0.9.0 到 0.9.9 升级检查
+# 0.9.0 到 1.0.0-rc.1 升级检查
 
 本次保留原有场景、资源路径、组件脚本 GUID 和公共契约。已使用默认启动流程的工程可以沿用原入口。建议在工程副本中先验证以下行为。
+
+## 从 0.9.9 升级
+
+1. 沿用 `GameRootConfig.json` v2 和内嵌 `logConfig`。[文件输出](../Runtime/Diagnostics/README.md#文件输出)的相对目录统一以 `Application.persistentDataPath` 为准。更新日志收集脚本，历史日志留在原位置。绝对目录需有写入权限。
+2. 组件初始化时主动关停会取消就绪等待，后续组件不再注入。业务注册抛错和模块自身取消会触发失败事件，主动关停与单个等待者取消无需弹启动失败提示。详见[启动时序](../Runtime/Composition/GameRoot/README.md)。
+3. 查询已打开面板可直接使用 `OpenPanelsByPath`，需要按层遍历时用 `GetOpenPanels` 或复用列表的 `CopyOpenPanelsTo`。旧字段仍可读取，详见 [UI 迁移](MIGRATION-UI.md)。
+4. 保留默认完整安装时依赖不变。切换[独立分包](MODULES.md)前确认项目是否依赖内置 AssetBundle 打包菜单、Visuals、教学素材或演示。建议先核对[运行时 API](API.md)，再验证业务场景的序列化引用、动态资源路径及存档升级。
 
 ## 从 0.9.8 升级
 

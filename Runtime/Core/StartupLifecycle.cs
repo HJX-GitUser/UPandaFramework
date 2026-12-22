@@ -90,6 +90,8 @@ namespace UPandaGF
             await Task.Yield();
             try
             {
+                // 即使未注册任何步骤，首帧请求的关停也不能被 Ready 覆盖。
+                lifetime.Token.ThrowIfCancellationRequested();
                 foreach (var step in steps)
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
@@ -126,17 +128,23 @@ namespace UPandaGF
         {
             if (shutdown != null) return shutdown;
             State = StartupState.Stopping;
-            lifetime.Cancel();
-            return shutdown = StopAsync();
+            // Cancel 会同步调用模块注册的回调。先发布共享任务，防止回调重入时重复释放。
+            var canceled = new TaskCompletionSource<AggregateException>();
+            shutdown = StopAsync(canceled.Task);
+            try { lifetime.Cancel(); canceled.SetResult(null); }
+            catch (AggregateException error) { canceled.SetResult(error); }
+            return shutdown;
         }
-        private async Task StopAsync()
+        private async Task StopAsync(Task<AggregateException> canceled)
         {
+            var cancellationError = await canceled;
             await Task.Yield();
             try
             {
                 if (initialization != null)
                     try { await initialization; } catch (Exception) { /* 原始结果仍保留在启动 Task。 */ }
                 var errors = await RollbackAsync();
+                if (cancellationError != null) errors.AddRange(cancellationError.InnerExceptions);
                 if (errors.Count > 0) throw new AggregateException("服务释放失败。", errors);
             }
             finally { State = StartupState.Stopped; lifetime.Dispose(); }

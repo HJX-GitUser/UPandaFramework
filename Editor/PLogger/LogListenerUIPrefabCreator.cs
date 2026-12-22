@@ -1,4 +1,4 @@
-﻿﻿using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 using UnityEngine.UI;
 using System.IO;
@@ -168,7 +168,8 @@ public class LogListenerUIPrefabCreator : EditorWindow
 
         serializedManager.FindProperty("showOnError").boolValue = true;
         serializedManager.FindProperty("autoStart").boolValue = true;
-        serializedManager.FindProperty("toggleKey").enumValueIndex = (int)KeyCode.F12;
+        // KeyCode 值不连续，实际键码不能用作枚举列表下标。
+        serializedManager.FindProperty("toggleKey").intValue = (int)KeyCode.F12;
         serializedManager.FindProperty("ctrlRequired").boolValue = true;
 
         serializedManager.FindProperty("infoColor").colorValue = Color.white;

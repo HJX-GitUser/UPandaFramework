@@ -1,5 +1,6 @@
 """从框架 Git 工作树导出核心包与五个可独立选装的 UPM 扩展。"""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -29,13 +30,23 @@ ROUTES = {
     "Editor/VerticalSceneEditor": "gameplay",
     "Editor/ReplaySystemEditor": "replay",
 }
-# 教学素材的再分发来源尚未确认。演示依赖多个可选程序集，不随单模块导出。
+# 教学素材与 Browser 的上游版本尚未核清。演示依赖多个可选程序集，不随单模块导出。
 EXCLUDE = (
     "Runtime/Shader", "Runtime/Game/Study", "Runtime/Game/RobotCCDIK/Sample",
     "Runtime/Game/TaskSystem/Demo", "Runtime/Game/InteractiveTaskScoringSystem/Example",
     "Runtime/Save/StorageDataMgr/BinaryMgr/Test", "Runtime/Save/StorageDataMgr/PlayerPrefs/Test",
-    "Editor/EditorStu", "Editor/PLogger/LogConsoleIconDesign",
+    "Editor/AssetBundleTools", "Editor/EditorStu", "Editor/PLogger/LogConsoleIconDesign",
 )
+CORE_NOTICES = (
+    "THIRD_PARTY_NOTICES.md", "Documentation~/LICENSES/README.md",
+    "Documentation~/LICENSES/MIT-ExcelDataReader.txt",
+    "Documentation~/LICENSES/Unity-Companion-License-1.0.md",
+)
+# 与 THIRD_PARTY_NOTICES.md 对照。替换第三方二进制时要同时复核版本、声明和校验值。
+DLL_SHA256 = {
+    "Libraries/ExcelDataReader.dll": "FE5129647F6E46CDF51C59DD5198527EBA24512439DCBAB8C32D8BD1A8809F19",
+    "Libraries/ExcelDataReader.DataSet.dll": "ED43E87D86EE8EA5385F55BCE311CE12427BD25C7DA5DA125404F12F5E51CF97",
+}
 
 
 def read_json(path):
@@ -161,7 +172,10 @@ def asset_guid(meta):
 
 def validate_asset_references(output, guids):
     # 只对仓库自身的 GUID 作归属判断，宿主的内置资源、uGUI 等外部引用由 Unity 安装验证。
-    known = {asset_guid(ROOT / rel) for rel in tracked_files("*.meta")}
+    known = {asset_guid(ROOT / rel): rel[:-5] for rel in tracked_files("*.meta")}
+    for guid in guids.keys() & known.keys():
+        if owner(known[guid]) is None:
+            raise ValueError(f"分包保留了已排除资产的 GUID {guid} {known[guid]}")
     for asset in output.rglob("*"):
         if asset.suffix.lower() not in (".asset", ".prefab", ".mat", ".anim", ".controller", ".guiskin"):
             continue
@@ -172,11 +186,38 @@ def validate_asset_references(output, guids):
                 raise ValueError(f"{asset.name} 引用其他扩展或未导出的资产 {key}")
 
 
+def validate_distribution(folder):
+    # 复核最终输出，防止其他生成步骤把排除的资源或未核实的 DLL 重新带入某个扩展。
+    is_core = folder.name == CORE
+    required = ("LICENSE", *CORE_NOTICES) if is_core else ("LICENSE",)
+    for rel in required:
+        path = folder / rel
+        if not path.is_file() or not path.stat().st_size or path.read_bytes() != (ROOT / rel).read_bytes():
+            raise ValueError(f"分包缺少许可或声明，或内容与仓库不符 {path}")
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(folder).as_posix()
+        if owner(rel) is None:
+            raise ValueError(f"分包包含已排除的文件 {path}")
+        if path.suffix.lower() == ".dll" and not (is_core and rel in DLL_SHA256):
+            raise ValueError(f"分包包含未核实的 DLL {path}")
+    if is_core:
+        notices = (folder / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8-sig")
+        for rel, expected in DLL_SHA256.items():
+            path = folder / rel
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest().upper() != expected:
+                raise ValueError(f"分包缺少 DLL 或 SHA-256 不符 {path}")
+            if expected not in notices:
+                raise ValueError(f"第三方声明未记录 DLL 的 SHA-256 {path}")
+
+
 def validate_packages(output):
     packages = {p.name: read_json(p / "package.json") for p in output.iterdir()}
     guids, assemblies, definitions = {}, {}, {}
     for name, manifest in packages.items():
         folder = output / name
+        validate_distribution(folder)
         if manifest["name"] != name or manifest["version"] != packages[CORE]["version"]:
             raise ValueError(f"包名或版本不匹配 {name}")
         dependencies = manifest["dependencies"]

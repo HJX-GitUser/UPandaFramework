@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "UPandaGF.Contracts",
+        "Unity.InputSystem",
         "UnityEngine.UI"
     ],
     "includePlatforms": [],

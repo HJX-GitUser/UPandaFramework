@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using UnityEngine;
 
 namespace UPandaGF
@@ -32,11 +33,27 @@ namespace UPandaGF
         public bool logSave = false;
         [Header("日志储存覆盖")]
         public bool saveOverwrite = false;
-        [Header("文件储存路径")]
+        [Header("文件储存路径（相对路径基于 persistentDataPath）")]
         public string logFileSavePath = "Output Log/";
 
-        /// <summary>文件落盘目录（完整路径，位于 persistentDataPath 下）</summary>
-        public string LogFileSavePath { get { return Application.persistentDataPath + "/" + logFileSavePath; } }
+        /// <summary>与实际写入器共用目录解析规则。路径无效时返回空字符串，便于诊断界面提示。</summary>
+        public string LogFileSavePath
+        {
+            get
+            {
+                try { return ResolveLogPath(logFileSavePath); }
+                catch (Exception) { return string.Empty; }
+            }
+        }
+
+        internal static string ResolveLogPath(string path)
+        {
+            if (Path.IsPathRooted(path)) return Path.GetFullPath(path);
+            string root = Application.persistentDataPath;
+            if (string.IsNullOrEmpty(root))
+                throw new IOException("当前平台没有可用的 persistentDataPath。");
+            return Path.GetFullPath(Path.Combine(root, path ?? string.Empty));
+        }
 
         /// <summary>日志文件名（saveOverwrite 为 false 时带时间戳）</summary>
         public string LogFileName { get { return saveOverwrite ? Application.productName + ".log" : Application.productName + " " + DateTime.Now.ToString("yyyy-MM-dd HH-mm") + ".log"; } }

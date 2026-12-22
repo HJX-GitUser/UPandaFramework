@@ -1,0 +1,134 @@
+// 由 check-public-api.ps1 用当前 Unity 的 Cecil 编译。只读取元数据，不执行被检查程序集中的代码。
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Mono.Cecil;
+
+public static class UPandaPublicApi
+{
+    private static bool Visible(TypeDefinition t)
+    {
+        return !t.IsNested ? t.IsPublic :
+            (t.IsNestedPublic || t.IsNestedFamily || t.IsNestedFamilyOrAssembly) && Visible(t.DeclaringType);
+    }
+
+    private static bool Visible(MethodDefinition m) =>
+        m != null && (m.IsPublic || m.IsFamily || m.IsFamilyOrAssembly);
+
+    private static string Access(bool isPublic, bool isFamily) =>
+        isPublic ? "public " : isFamily ? "protected " : "protected internal ";
+
+    private static string Literal(object value)
+    {
+        if (value == null) return "null";
+        if (value is string s) return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"")
+            .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t").Replace("\0", "\\0") + "\"";
+        if (value is char c) return "U+" + ((int)c).ToString("X4", CultureInfo.InvariantCulture);
+        if (value is float f) return f.ToString("R", CultureInfo.InvariantCulture);
+        if (value is double d) return d.ToString("R", CultureInfo.InvariantCulture);
+        if (value is CustomAttributeArgument[] items)
+            return "[" + string.Join(",", items.Select(x => Literal(x.Value))) + "]";
+        return Convert.ToString(value, CultureInfo.InvariantCulture);
+    }
+
+    // 保留影响调用方编译的常用标记，避免把 Unity Inspector 说明或编译器生成的状态机计入 API。
+    private static readonly HashSet<string> ApiAttributes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "System.ObsoleteAttribute", "System.FlagsAttribute", "System.ParamArrayAttribute",
+        "System.Diagnostics.ConditionalAttribute", "System.Runtime.CompilerServices.ExtensionAttribute",
+        "System.Runtime.CompilerServices.IsReadOnlyAttribute", "System.Runtime.CompilerServices.IsByRefLikeAttribute",
+        "System.Runtime.CompilerServices.IsUnmanagedAttribute", "System.Runtime.CompilerServices.DecimalConstantAttribute",
+        "System.Runtime.CompilerServices.TupleElementNamesAttribute", "System.Runtime.CompilerServices.CallerMemberNameAttribute",
+        "System.Runtime.CompilerServices.CallerFilePathAttribute", "System.Runtime.CompilerServices.CallerLineNumberAttribute"
+    };
+
+    private static string Attributes(ICustomAttributeProvider provider)
+    {
+        return string.Concat(provider.CustomAttributes.Where(a => ApiAttributes.Contains(a.AttributeType.FullName))
+            .Select(a => "[" + a.AttributeType.Name + (a.HasConstructorArguments ?
+                "(" + string.Join(",", a.ConstructorArguments.Select(p => Literal(p.Value))) + ")" : "") + "] ")
+            .OrderBy(x => x, StringComparer.Ordinal));
+    }
+
+    private static string Generics(IGenericParameterProvider provider)
+    {
+        if (!provider.HasGenericParameters) return "";
+        return "<" + string.Join(", ", provider.GenericParameters.Select(p =>
+        {
+            var constraints = p.Constraints.Select(c => c.ConstraintType.FullName).OrderBy(x => x, StringComparer.Ordinal);
+            return Attributes(p) + p.Name + (p.Attributes != 0 ? " " + p.Attributes : "") +
+                (p.HasConstraints ? " : " + string.Join(" & ", constraints) : "");
+        })) + ">";
+    }
+
+    private static string Parameters(IEnumerable<ParameterDefinition> parameters) =>
+        "(" + string.Join(", ", parameters.Select(p => Attributes(p) + (p.IsIn ? "in " : "") +
+            (p.IsOut ? "out " : "") + (p.IsOptional ? "optional " : "") + p.ParameterType.FullName +
+            " " + p.Name + (p.HasConstant ? " = " + Literal(p.Constant) : ""))) + ")";
+
+    private static string Modifiers(MethodDefinition m) =>
+        Attributes(m) + Access(m.IsPublic, m.IsFamily) + (m.IsStatic ? "static " : "") +
+        (m.IsAbstract ? "abstract " : "") + (m.IsFinal ? "final " : "") +
+        (m.IsVirtual ? (m.IsNewSlot ? "virtual " : "override ") : "");
+
+    private static string Accessor(MethodDefinition m, string name) => Visible(m) ? Modifiers(m) + name + "; " : "";
+
+    private static string TypeSignature(TypeDefinition t)
+    {
+        var kind = t.IsInterface ? "interface" : t.IsEnum ? "enum" : t.IsValueType ? "struct" : "class";
+        var bases = t.Interfaces.Select(i => i.InterfaceType.FullName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (t.IsEnum) bases.Insert(0, t.Fields.Single(f => f.Name == "value__").FieldType.FullName);
+        else if (t.BaseType != null) bases.Insert(0, t.BaseType.FullName);
+        return Attributes(t) + Access(t.IsPublic || t.IsNestedPublic, t.IsNestedFamily) +
+            (t.IsAbstract && !t.IsInterface ? "abstract " : "") + (t.IsSealed && !t.IsValueType ? "sealed " : "") +
+            kind + Generics(t) + (bases.Count > 0 ? " : " + string.Join(", ", bases) : "");
+    }
+
+    private static IEnumerable<string> Members(TypeDefinition t)
+    {
+        foreach (var f in t.Fields)
+        {
+            if (!(f.IsPublic || f.IsFamily || f.IsFamilyOrAssembly) || (t.IsEnum && f.Name == "value__")) continue;
+            yield return "field " + Attributes(f) + Access(f.IsPublic, f.IsFamily) +
+                (f.IsLiteral ? "const " : f.IsStatic ? "static " : "") + (f.IsInitOnly ? "readonly " : "") +
+                f.FieldType.FullName + " " + f.Name + (f.HasConstant ? " = " + Literal(f.Constant) : "");
+        }
+        foreach (var p in t.Properties)
+        {
+            if (!Visible(p.GetMethod) && !Visible(p.SetMethod)) continue;
+            yield return "property " + Attributes(p) + p.PropertyType.FullName + " " + p.Name +
+                (p.HasParameters ? Parameters(p.Parameters) : "") + " { " +
+                Accessor(p.GetMethod, "get") + Accessor(p.SetMethod, "set") + "}";
+        }
+        foreach (var e in t.Events)
+        {
+            if (!Visible(e.AddMethod) && !Visible(e.RemoveMethod)) continue;
+            yield return "event " + Attributes(e) + e.EventType.FullName + " " + e.Name + " { " +
+                Accessor(e.AddMethod, "add") + Accessor(e.RemoveMethod, "remove") + "}";
+        }
+        foreach (var m in t.Methods)
+        {
+            if (!Visible(m) || m.IsGetter || m.IsSetter || m.IsAddOn || m.IsRemoveOn) continue;
+            yield return "method " + Modifiers(m) + Attributes(m.MethodReturnType) + m.ReturnType.FullName + " " +
+                m.Name + Generics(m) + Parameters(m.Parameters);
+        }
+    }
+
+    public static string[] Read(string path, string expectedName)
+    {
+        var lines = new List<string>();
+        using (var file = AssemblyDefinition.ReadAssembly(path))
+        {
+            if (file.Name.Name != expectedName) throw new InvalidOperationException("程序集名不匹配 " + path);
+            foreach (var type in file.MainModule.GetTypes().Where(Visible).OrderBy(t => t.FullName, StringComparer.Ordinal))
+            {
+                string prefix = expectedName + " | " + type.FullName + " | ";
+                lines.Add(prefix + "type " + TypeSignature(type));
+                lines.AddRange(Members(type).OrderBy(x => x, StringComparer.Ordinal).Select(x => prefix + x));
+            }
+        }
+        if (lines.Count == 0) throw new InvalidOperationException("程序集缺少公开类型 " + path);
+        return lines.ToArray();
+    }
+}

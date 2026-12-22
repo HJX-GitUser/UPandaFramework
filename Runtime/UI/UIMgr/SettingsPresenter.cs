@@ -386,7 +386,7 @@ namespace UPandaGF
                 {
                     Resolution target = choices[value - 1];
                     // 先刷新率，再高/宽；最后一次 Set 触发最终 Apply，避免中间态。
-                    settings.Set("display.refreshRate", target.refreshRate);
+                    settings.Set("display.refreshRate", DisplayResolutionResolver.GetRefreshRateHz(target));
                     settings.Set("display.height", target.height);
                     settings.Set("display.width", target.width);
                 }
@@ -410,7 +410,7 @@ namespace UPandaGF
 
         private static string FormatResolution(Resolution resolution)
         {
-            return resolution.width + "×" + resolution.height + "@" + resolution.refreshRate;
+            return resolution.width + "×" + resolution.height + "@" + DisplayResolutionResolver.GetRefreshRateHz(resolution);
         }
 
         private List<Resolution> CollectResolutions()
@@ -426,7 +426,7 @@ namespace UPandaGF
                 {
                     if (result[j].width == candidate.width
                         && result[j].height == candidate.height
-                        && result[j].refreshRate == candidate.refreshRate)
+                        && DisplayResolutionResolver.GetRefreshRateHz(result[j]) == DisplayResolutionResolver.GetRefreshRateHz(candidate))
                     {
                         exists = true;
                         break;
@@ -439,7 +439,7 @@ namespace UPandaGF
                 int compare = left.width.CompareTo(right.width);
                 if (compare != 0) return compare;
                 compare = left.height.CompareTo(right.height);
-                return compare != 0 ? compare : left.refreshRate.CompareTo(right.refreshRate);
+                return compare != 0 ? compare : DisplayResolutionResolver.GetRefreshRateHz(left).CompareTo(DisplayResolutionResolver.GetRefreshRateHz(right));
             });
             if (result.Count == 0)
             {
@@ -457,7 +457,7 @@ namespace UPandaGF
             for (int i = 0; i < choices.Count; i++)
             {
                 if (choices[i].width == width && choices[i].height == height
-                    && (refresh <= 0 || choices[i].refreshRate == refresh))
+                    && (refresh <= 0 || DisplayResolutionResolver.GetRefreshRateHz(choices[i]) == refresh))
                     return i;
             }
             return -1;

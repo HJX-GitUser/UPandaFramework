@@ -29,7 +29,12 @@ namespace UPandaGF.Gameplay.Replay
         private int generation;
         private bool destroyed, namesReady;
         private float playbackStartTime, pausedElapsed, progress;
-        private bool physicsWasAutoSimulation, physicsWasAutoSyncTransforms;
+#if UNITY_2022_2_OR_NEWER
+        private SimulationMode previousSimulationMode;
+#else
+        private bool physicsWasAutoSimulation;
+#endif
+        private bool physicsWasAutoSyncTransforms;
         public State CurrentState => state;
         public float Speed => speed;
         public float Progress => progress;
@@ -100,8 +105,16 @@ namespace UPandaGF.Gameplay.Replay
             if (!HasData || destroyed || !isActiveAndEnabled) return;
             if (state == State.Recording) StopRecording();
             StopPlaybackInternal(); RebuildNameMap(); EnsureTimelines();
-            physicsWasAutoSimulation = Physics.autoSimulation; physicsWasAutoSyncTransforms = Physics.autoSyncTransforms;
-            Physics.autoSimulation = false; Physics.autoSyncTransforms = false;
+#if UNITY_2022_2_OR_NEWER
+            // 新版还可在 Update 自动模拟，不能只记住是否为 FixedUpdate。
+            previousSimulationMode = Physics.simulationMode;
+            Physics.simulationMode = SimulationMode.Script;
+#else
+            physicsWasAutoSimulation = Physics.autoSimulation;
+            Physics.autoSimulation = false;
+#endif
+            physicsWasAutoSyncTransforms = Physics.autoSyncTransforms;
+            Physics.autoSyncTransforms = false;
             SetRecordedRigidbodiesKinematic(true); playbackStartTime = Time.time; pausedElapsed = progress = 0; state = State.Playing;
         }
         public void PausePlayback() { if (state == State.Playing) { pausedElapsed = (Time.time - playbackStartTime) * speed; state = State.Paused; } }
@@ -110,7 +123,15 @@ namespace UPandaGF.Gameplay.Replay
         private void StopPlaybackInternal()
         {
             if (state == State.Playing || state == State.Paused)
-            { Physics.autoSimulation = physicsWasAutoSimulation; Physics.autoSyncTransforms = physicsWasAutoSyncTransforms; SetRecordedRigidbodiesKinematic(false); }
+            {
+#if UNITY_2022_2_OR_NEWER
+                Physics.simulationMode = previousSimulationMode;
+#else
+                Physics.autoSimulation = physicsWasAutoSimulation;
+#endif
+                Physics.autoSyncTransforms = physicsWasAutoSyncTransforms;
+                SetRecordedRigidbodiesKinematic(false);
+            }
             if (state != State.Recording) state = State.Idle;
         }
         public void Seek(float normalizedTime)

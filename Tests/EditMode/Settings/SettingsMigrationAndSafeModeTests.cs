@@ -164,17 +164,17 @@ namespace UPandaGF.Tests
         {
             var available = new[]
             {
-                new Resolution { width = 1920, height = 1080, refreshRate = 60 },
-                new Resolution { width = 1920, height = 1080, refreshRate = 144 },
-                new Resolution { width = 2560, height = 1440, refreshRate = 60 }
+                Mode(1920, 1080, 60),
+                Mode(1920, 1080, 144),
+                Mode(2560, 1440, 60)
             };
 
             Resolution resolved;
             Assert.IsTrue(DisplayResolutionResolver.TryResolve(1920, 1080, 120, available, out resolved));
-            Assert.AreEqual(144, resolved.refreshRate);
+            Assert.AreEqual(144, DisplayResolutionResolver.GetRefreshRateHz(resolved));
 
             Assert.IsTrue(DisplayResolutionResolver.TryResolve(1920, 1080, 0, available, out resolved));
-            Assert.AreEqual(144, resolved.refreshRate);
+            Assert.AreEqual(144, DisplayResolutionResolver.GetRefreshRateHz(resolved));
 
             Assert.IsTrue(DisplayResolutionResolver.TryResolve(1600, 900, 0, available, out resolved));
             Assert.AreEqual(1920, resolved.width);
@@ -182,6 +182,33 @@ namespace UPandaGF.Tests
 
             Assert.IsFalse(DisplayResolutionResolver.TryResolve(0, 0, 0, available, out resolved));
             Assert.IsFalse(DisplayResolutionResolver.TryResolve(1920, 1080, 0, new Resolution[0], out resolved));
+        }
+
+        private static Resolution Mode(int width, int height, int hz)
+        {
+            var mode = new Resolution { width = width, height = height };
+#if UNITY_2022_2_OR_NEWER
+            mode.refreshRateRatio = new RefreshRate { numerator = (uint)hz, denominator = 1 };
+#else
+            mode.refreshRate = hz;
+#endif
+            return mode;
+        }
+
+        [Test]
+        public void ResolutionResolver_PreservesNativeRateWhenMatchingSavedInteger()
+        {
+            var mode = Mode(1920, 1080, 60);
+#if UNITY_2022_2_OR_NEWER
+            mode.refreshRateRatio = new RefreshRate { numerator = 60000, denominator = 1001 };
+#endif
+            Assert.IsTrue(DisplayResolutionResolver.TryResolve(1920, 1080, 60,
+                new[] { Mode(1920, 1080, 59), mode }, out var selected));
+            Assert.AreEqual(60, DisplayResolutionResolver.GetRefreshRateHz(selected));
+            Assert.AreEqual(0, DisplayResolutionResolver.GetRefreshRateHz(default));
+#if UNITY_2022_2_OR_NEWER
+            Assert.AreEqual(1001u, selected.refreshRateRatio.denominator);
+#endif
         }
 
         private SettingsService CreateService(SettingsMigrationChain migrations = null, SettingsSafeMode safeMode = null)

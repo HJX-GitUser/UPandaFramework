@@ -148,34 +148,49 @@ namespace UPandaGF.EditorTools
                     EditorGUILayout.LabelField($"PLogHelper：运行中={helper.IsRunning}  待写条数={helper.PendingCount}  文件={helper.LogFilePath}", EditorStyles.miniLabel);
                 }
 
-                string dir = PLogger.cfg != null ? PLogger.cfg.LogFileSavePath : Application.persistentDataPath;
-                string file = PLogger.cfg != null ? Path.Combine(dir, PLogger.cfg.LogFileName) : dir;
+                // 文件名含启动时刻，运行期间不能按当前时间重新推导或清空写入中的文件。
+                string file = helper != null ? helper.LogFilePath : null;
+                string dir = !string.IsNullOrEmpty(file) ? Path.GetDirectoryName(file) :
+                    PLogger.cfg != null ? PLogger.cfg.LogFileSavePath : Application.persistentDataPath;
+                if (string.IsNullOrEmpty(dir))
+                {
+                    EditorGUILayout.HelpBox("日志目录无效，请检查根配置中的 logFileSavePath。", MessageType.Warning);
+                    return;
+                }
                 EditorGUILayout.LabelField("目录：" + dir, EditorStyles.miniLabel);
-                if (Directory.Exists(dir))
+                try
                 {
-                    string[] files = Directory.GetFiles(dir, "*.log");
-                    EditorGUILayout.LabelField($"目录下 .log 文件 {files.Length} 个" + (File.Exists(file) ? $"，本次文件名已存在（{new FileInfo(file).Length / 1024} KB）" : ""), EditorStyles.miniLabel);
-                }
-                else
-                {
-                    EditorGUILayout.LabelField("目录尚不存在（开启 logSave 后首次初始化会创建）", EditorStyles.miniLabel);
-                }
-
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    if (GUILayout.Button("打开日志目录", GUILayout.Width(110f)))
+                    if (string.IsNullOrEmpty(file) && PLogger.cfg != null && PLogger.cfg.saveOverwrite)
+                        file = Path.Combine(dir, PLogger.cfg.LogFileName);
+                    bool exists = File.Exists(file);
+                    if (Directory.Exists(dir))
                     {
-                        if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                        EditorUtility.RevealInFinder(dir);
+                        string[] files = Directory.GetFiles(dir, "*.log");
+                        EditorGUILayout.LabelField($"目录下 .log 文件 {files.Length} 个" + (exists ? $"，本次文件 {new FileInfo(file).Length / 1024} KB" : ""), EditorStyles.miniLabel);
                     }
-                    if (GUILayout.Button("仅清空本次日志文件", GUILayout.Width(150f)))
+                    else EditorGUILayout.LabelField("目录尚不存在或无权访问", EditorStyles.miniLabel);
+
+                    using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (File.Exists(file))
+                        if (GUILayout.Button("打开日志目录", GUILayout.Width(110f)))
                         {
-                            File.WriteAllText(file, "");
-                            Debug.Log("已清空日志文件：" + file);
+                            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                            EditorUtility.RevealInFinder(dir);
+                        }
+                        using (new EditorGUI.DisabledScope(!exists || (helper != null && helper.IsRunning)))
+                        {
+                            if (GUILayout.Button("仅清空本次日志文件", GUILayout.Width(150f)))
+                            {
+                                File.WriteAllText(file, "");
+                                Debug.Log("已清空日志文件：" + file);
+                            }
                         }
                     }
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+                    e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)
+                {
+                    EditorGUILayout.HelpBox("无法访问日志目录或文件：" + e.Message, MessageType.Warning);
                 }
             }
         }

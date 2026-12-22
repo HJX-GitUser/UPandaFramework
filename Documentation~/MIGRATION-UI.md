@@ -220,7 +220,7 @@ public override void OnOpen(object panelArg = null)
 
 ## 12. 已知限制
 
-- 旧 `panelDic` 仍为公开字段以兼容读取。0.9.9 起按路径读取请使用 `UIManager.OpenPanelsByPath`。按类型查询用 `GetPanel`，按层遍历或需要关闭面板时用 `GetOpenPanels` 获取快照。
+- 旧 `panelDic` 仍为公开字段以兼容读取。0.9.9 起按路径读取请使用 `UIManager.OpenPanelsByPath`。按类型查询用 `GetPanel`，按层遍历或需要关闭面板时用 `GetOpenPanels` 获取快照。自 0.9.11 起，持有 `UIManager` 的高频查询可以使用 `CopyOpenPanelsTo(list, layer)` 复用列表。
 - `UIPanelHandle` 关闭后 `Panel` 为 null；不要缓存 `Panel` 引用越过关闭。
 - HybridCLR 的 AOT 元数据/泛型注册仍由宿主启动流程负责；热更面板按 `RegisterPanels`/`RegisterPanel` 注册。
 - Input System-only 宿主仍需用 `InputSystemUIInputModule`（UIManager 会尝试替换旧模块）。

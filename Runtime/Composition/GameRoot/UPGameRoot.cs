@@ -179,7 +179,7 @@ namespace UPandaGF
         private async void InitAsync()
         {
             try { await InitializeAsync(); }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) when (!IsInitFailed) { }
             catch (Exception e) { if (!destroyed) PLogger.LogError($"UPGameRoot 初始化失败：{e}"); }
         }
 
@@ -193,6 +193,12 @@ namespace UPandaGF
             {
                 ApplyDebugConsolePolicy(false);
                 lifecycle = new StartupLifecycle();
+                var configure = ConfigureLifecycle;
+                Exception registrationError = null;
+                // 注册回调同步执行。异常交给首个步骤处理，让等待者和失败事件共享同一结果。
+                if (configure != null)
+                    lifecycle.Add(nameof(ConfigureLifecycle), ct => registrationError == null
+                        ? Task.CompletedTask : Task.FromException(registrationError));
                 lifecycle.Add("Configuration", async ct => {
                     // 编辑器里始终以面板为准（Json 只是打包运行时的载体，想套用就点面板上的「从 Json 读取」）；
                     // Player 里以 Json 为准，读不到 / 解析失败才退回打包时序列化进场景的值。
@@ -253,31 +259,38 @@ namespace UPandaGF
                     _UIManager.Init();
                     return Task.CompletedTask;
                 }, () => { _UIManager?.Shutdown(); return Task.CompletedTask; });
-                try { ConfigureLifecycle?.Invoke(lifecycle); }
-                catch { lifecycle = null; throw; }
+                if (configure != null)
+                {
+                    // 注册期间即使有调用方再次等待就绪，也不能提前封闭注册表。
+                    var registered = new TaskCompletionSource<bool>();
+                    initializationNotification = InitializeAndNotifyCoreAsync(registered.Task);
+                    try { configure(lifecycle); }
+                    catch (Exception e) { registrationError = e; }
+                    finally { registered.SetResult(true); }
+                }
+                else initializationNotification = InitializeAndNotifyCoreAsync(Task.CompletedTask);
             }
-            return StartupLifecycle.WaitAsync(InitializeAndNotifyAsync(), token);
+            return StartupLifecycle.WaitAsync(initializationNotification, token);
         }
         private Task initializationNotification;
-        private Task InitializeAndNotifyAsync() => initializationNotification ?? (initializationNotification = InitializeAndNotifyCoreAsync());
-        private async Task InitializeAndNotifyCoreAsync()
+        private async Task InitializeAndNotifyCoreAsync(Task registration)
         {
             try
             {
+                await registration;
+                if (State == StartupState.Stopping || State == StartupState.Stopped)
+                    throw new OperationCanceledException("UPGameRoot 注册期间已关停");
                 await lifecycle.InitializeAsync();
-                // 能完整走完启动链说明当前显示/画质可用，清除安全模式失败计数。
-                SettingsSafeMode.Default.MarkSuccess();
-                if (State == StartupState.Ready && !destroyed) OnInited();
+                OnInited();
             }
-            catch (OperationCanceledException) { throw; }
             catch (Exception e)
             {
-                // 下次启动若再次失败达到阈值，SettingsService 会强制安全显示设置。
-                SettingsSafeMode.Default.RecordFailure();
+                // 模块自行取消也属于启动失败。主动关停和单个调用方取消等待不会进入失败分支。
                 if (!destroyed && State == StartupState.Failed)
                 {
                     IsInitFailed = true;
-                    EventCenter.Instance.EventTrigger(new GFLoadedFailedEvent(e.ToString()));
+                    SettingsSafeMode.Default.RecordFailure();
+                    EventCenter.Instance.EventTrigger(new GFLoadedFailedEvent((InitializationError ?? e).ToString()));
                 }
                 throw;
             }
@@ -288,11 +301,12 @@ namespace UPandaGF
         public Task ShutdownAsync()
         {
             IsInited = false;
-            ApplyDebugConsolePolicy(false);
             SceneManager.sceneLoaded -= OnSceneLoaded;
             Application.lowMemory -= OnApplicationLowMemory;
+            var stopping = lifecycle?.ShutdownAsync() ?? Task.CompletedTask;
+            ApplyDebugConsolePolicy(false);
             contentUpdate?.Cancel();
-            return lifecycle?.ShutdownAsync() ?? Task.CompletedTask;
+            return stopping;
         }
 
         /// <summary>
@@ -381,17 +395,24 @@ namespace UPandaGF
 
         private void OnInited()
         {
-            ThrowIfDestroyed();
+            RequireReady();
             IsInitFailed = false;
             IsInited = true;
             SceneManager.sceneLoaded += OnSceneLoaded;
             // 低内存通过 Unity 静态事件分发，必须与根节点关闭时的退订配对。
             Application.lowMemory += OnApplicationLowMemory;
-            for (int i = 0; i < SceneManager.sceneCount; i++) BindScene(SceneManager.GetSceneAt(i));
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                BindScene(SceneManager.GetSceneAt(i));
+                RequireReady();
+            }
             long startupMs = 0;
             if (lifecycle?.Metrics != null)
                 foreach (var metric in lifecycle.Metrics) startupMs += metric.Milliseconds;
             PLogger.Log_white($"GameRoot Initialization completed in {startupMs} ms!");
+            // 场景注入及日志监听均可能触发关停。确认仍可用后再清除安全模式计数、广播就绪。
+            RequireReady();
+            SettingsSafeMode.Default.MarkSuccess();
             EventCenter.Instance.EventTrigger(new GFLoadedEvent());
         }
 
@@ -426,7 +447,10 @@ namespace UPandaGF
             if (!scene.IsValid() || !scene.isLoaded) return;
             services.SceneService.GetScope(scene);
             foreach (var root in scene.GetRootGameObjects())
-                services.Inject(root, _UIManager);
+            {
+                if (!IsInited || State != StartupState.Ready) break;
+                services.Inject(root, _UIManager, lifecycle);
+            }
         }
         private void OnApplicationPause(bool paused)
         {
@@ -454,9 +478,10 @@ namespace UPandaGF
             try { await task; } catch (Exception e) { Debug.LogException(e); }
         }
 
-        private void ThrowIfDestroyed()
+        private void RequireReady()
         {
-            if (destroyed || this == null) throw new OperationCanceledException("UPGameRoot 已销毁");
+            if (destroyed || this == null || State != StartupState.Ready)
+                throw new OperationCanceledException("UPGameRoot 已关停或销毁");
         }
 
         protected override void OnDestroyed()

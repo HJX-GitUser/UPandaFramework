@@ -23,6 +23,9 @@ $process = Start-Process @start
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $exitDeadline = $TimeoutSeconds
 $phase = 'running'
+$reportTime = $null
+$reportCpu = $null
+$reportResult = $null
 try {
     while (!$process.WaitForExit(1000)) {
         # 完整 XML 写入后给编辑器单独的收尾时间。编译和构建仍使用调用方的总超时。
@@ -31,6 +34,9 @@ try {
                 $xml = [xml](Get-Content -LiteralPath $report -Raw -Encoding UTF8)
                 if ($xml.DocumentElement.Name -eq 'test-run') {
                     $phase = 'after-report'
+                    $reportTime = $timer.Elapsed.TotalSeconds
+                    $reportResult = $xml.DocumentElement.GetAttribute('result')
+                    try { $reportCpu = $process.TotalProcessorTime.TotalSeconds } catch { $reportCpu = $null }
                     $exitDeadline = [Math]::Min([double]$TimeoutSeconds, $timer.Elapsed.TotalSeconds + $ExitTimeoutSeconds)
                     $report = $null
                 }
@@ -42,7 +48,21 @@ try {
             Write-Warning "Unity 超时 ($phase)，结束本次进程 $($process.Id)。日志 $LogFile"
             try {
                 $process.Refresh()
+                # 只记录固定里程碑，不把日志原文或工程路径写入诊断文件。
+                $milestone = 'unknown'
+                if (Test-Path -LiteralPath $LogFile) {
+                    foreach ($line in (Get-Content -LiteralPath $LogFile -Tail 80 -ErrorAction SilentlyContinue)) {
+                        if ($line -match 'Saving results to:') { $milestone = 'saving-results' }
+                        elseif ($line -match 'Asset Pipeline Refresh:|Asset Pipeline Refresh [(]') { $milestone = 'asset-refresh' }
+                        elseif ($line -match 'License Client channel disconnected') { $milestone = 'license-disconnected' }
+                        elseif ($line -match 'Exiting without the bug reporter') { $milestone = 'exiting' }
+                    }
+                }
                 [ordered]@{
+                    lastMilestone = $milestone
+                    reportResult = $reportResult
+                    afterReportSeconds = if ($null -ne $reportTime) { [Math]::Round($timer.Elapsed.TotalSeconds - $reportTime, 2) }
+                    afterReportCpuSeconds = if ($null -ne $reportCpu) { [Math]::Round($process.TotalProcessorTime.TotalSeconds - $reportCpu, 2) }
                     phase = $phase
                     device = $device
                     pid = $process.Id

@@ -1,0 +1,46 @@
+﻿using System.IO;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UPandaGF;
+using UPandaGF.GFEditor;
+
+// 只复制到一次性宿主。保存场景触发正常的根配置落盘和平台校验。
+public static class UPandaCIBuild
+{
+    public static void Build()
+    {
+        var target = EditorUserBuildSettings.activeBuildTarget;
+        string output;
+        switch (target)
+        {
+            case BuildTarget.StandaloneWindows64: output = "Build/Windows"; break;
+            case BuildTarget.Android:
+                PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.upanda.qa.ci");
+                PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
+                output = "Build/Android";
+                break;
+            case BuildTarget.WebGL: output = "Build/WebGL"; break;
+            default: throw new BuildFailedException("未支持的 CI 构建目标 " + target);
+        }
+
+        const string path = "Assets/UPandaCI.unity";
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects);
+        var root = new GameObject("UPGameRoot").AddComponent<UPGameRoot>();
+        root.SetConfig(new UPGameRootConfig
+        {
+            method = AssetLoaddingMethod.NoAssetBundle,
+            enableAssetUpdate = false,
+            EnableDebugModel = false
+        });
+        if (!EditorSceneManager.SaveScene(scene, path) || !File.Exists(UPGameRootConfigFile.AbsolutePath))
+            throw new BuildFailedException("CI 启动场景或 GameRootConfig.json 写入失败");
+        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
+        var report = FrameworkBuildPipeline.Build(target, BuildPipeline.GetBuildTargetGroup(target),
+            FrameworkBuildPipeline.NormalizeBuildOutput(output, target));
+        if (report == null || report.summary.result != BuildResult.Succeeded)
+            throw new BuildFailedException("CI Player 构建失败 " + target);
+    }
+}

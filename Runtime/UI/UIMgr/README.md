@@ -106,6 +106,8 @@ public static InventoryPanel FindInventory(UIManager manager)
 
 `OpenPanelsByPath` 是实时的 `IReadOnlyDictionary<string, BasePanel>`。同一管理器返回同一视图，加载中的请求和池中空闲实例不在其中。关闭、外部销毁、热更重置和管理器关闭都会同步移除对应记录。请在主线程读取，遍历期间不要开关面板。只读限制适用于字典，查询结果仍是面板实例。
 
+按层查询需要在遍历途中关闭面板时，可以使用 `GetOpenPanels()` 的独立列表。高频查询可在调用方保留一个 `List<UIPanelHandle>`，每次调用 `manager.CopyOpenPanelsTo(buffer, E_UI_Layer.Popup)`。该方法会先清空列表，再按层序写入当前句柄。省略层参数可查询全部层。同一代句柄可复用，面板关闭后旧句柄失效，即使池中实例被再次打开也不会恢复。
+
 旧字段 `panelDic` 保留原名称和 `Dictionary<string, BasePanel>` 类型，供旧代码读取。请勿直接增删条目、清空或替换该字段。这些写入会影响旧代码读取的内容，无法控制真实面板或更改新视图。请通过管理器或句柄开关面板。
 
 ## 管理器内部职责

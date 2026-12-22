@@ -30,6 +30,13 @@
 
 GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-results.sh` 校验 NUnit XML。每份报告必须有通过用例，失败或不确定结果都会阻止通过，跳过不计入通过数基线。本地 `run-tests.ps1` 传入 `-PackagePath` 时默认先用 `-quit` 预热编译，`run-tests.sh` 同步后直接运行测试。两种本地脚本均按测试平台运行，包含宿主测试。 [CI 说明](../Tools/ci/README.md)
 
+## 1.0.0-rc.1 定向回归
+
+- [启动边界](PlayMode/RootStartupBoundaryTests.cs)覆盖组件注入中关停、注册抛错、模块取消、等待者取消和清理重入。
+- [文件输出与独立日志面板](PlayMode/LogOutputAndListenerTests.cs)覆盖绝对与相对目录、不可写降级、文件切换、并发积压、隐藏唤回和输入后端。
+- [面板查询](PlayMode/UIPhase2LayerStackTests.cs)检查复用的句柄不会跨代生效。[性能采样](PlayMode/P1RegressionTests.cs)检查无效及重复 GPU 数据。
+- [分辨率](EditMode/Settings/SettingsMigrationAndSafeModeTests.cs)与[物理回放](PlayMode/ReplayPerformanceTests.cs)同时覆盖旧版和新版 Unity 的不同平台接口。编译后可另行[核对公开 API](../Documentation~/API.md)。
+
 ## 0.9.9 定向回归
 
 - EditMode 筛选 [LogConfigEditorTests](EditMode/LogConfigEditorTests.cs)，覆盖移除独立配置入口、根配置保存、无效文件保护、未知字段与元数据保留。
@@ -68,7 +75,7 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 构建脚本回归使用临时替身，验证空目录、缺少运行依赖、WebGL 关键文件不完整或零字节 APK 均不能通过。复制回归检查保留嵌套的 `ShaderLibrary/Library`，排除包根缓存。
 
 - 分别使用 Assets 源码和 UPM 安装。EditMode 的 `SettingsPanelAssetTests` 校验预制体 GUID、运行时资源路径、生成器定位和包模式下的重复生成。仅在包安装时调用生成菜单，保留项目中已有的源码预制体。
-- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 186 和 461 项通过。宿主自带测试不计入框架基线。
+- 按程序集筛选 `UPandaGF.Tests.EditMode` 和 `UPandaGF.Tests`，分别要求至少 187 和 479 项通过。宿主自带测试不计入框架基线。
 - 在仓库根运行 `python3 Tools/ci/test_package_install.py` 与 `python3 Tools/ci/test_check_results.py`，验证同步目录、清单合并、重复安装、异常退出和报告校验。参见 [CI 指南](../Tools/ci/README.md)。
 
 ## 0.9.0 定向回归
@@ -92,6 +99,20 @@ GitHub Actions 使用 GameCI 按程序集运行测试，再用 `check-test-resul
 - 在仓库根目录运行 `python3 Tools/ci/test_check_results.py`，对比两个检查器处理相同 NUnit 样本时的退出状态。定向测试不替代全量基线校验。
 
 ## 历史与发布验证
+
+1.0.0-rc.1 在 Windows 本地通过下列测试。结果按环境分别统计，同一条用例可在不同环境重复执行。
+
+| 测试环境 | EditMode | 框架 PlayMode | 独立用例 |
+| --- | ---: | ---: | --- |
+| Unity 2021.3.45f2c1 源码，旧输入 | 187 | 479 | 太空场景 2 项 |
+| Unity 2021.3.45f2c1 本地 Git UPM，旧输入 | 187 | 479 | 太空场景 2 项 |
+| Unity 2022.3.53f1c1 完整 `file:` 安装，Both | 259 | 481 | 示例 1 项 |
+
+以上各组失败和跳过均为 0。独立太空场景、场景自带根和外部注入均经过观测、驾驶和返回。分包的仅核心、核心加任务与回放、全部扩展三种组合各通过 6 项。Windows Mono 下的 8 组根配置和控制台校验也已复跑。Android 仅构建 APK 并校验产物与签名，真机行为待验。
+
+在本机用 [CI 宿主生成器](../Tools/ci/create_host.py) 再创建两套空白工程，分别使用 Unity 2021.3 源码与 Unity 2022.3 本地 UPM。Both 输入、无图形模式下各通过 259 项 EditMode 和 481 项框架 PlayMode。Windows IL2CPP 验证了 0.9.0 存档升级和损坏热更资源回退。WebGL 在同一独立 Edge 配置中先后启动两次，验证了旧档、资源清单和更新失败后的重新提交。
+
+公开 API 与 0.9.9 完整 Both 安装对比，3,305 条原签名全部保留，新增 6 条。比对方法见[运行时 API](../Documentation~/API.md)。本地结果与 Actions 状态分开核对。
 
 0.9.9 在 Unity 2021.3.45f2c1 源码和本地 Git UPM 宿主分别通过 186 项 EditMode、461 项 PlayMode 和 2 项太空场景测试。Unity 2022.3.53f1c1 空白工程安装完整 `file:` 包，启用 Both 双输入后端，导入六组示例并编译两份模板，通过 258 项 EditMode、462 项框架 PlayMode 和 1 项示例 PlayMode。上述各组无跳过。源码版 EditMode 写出报告后曾退出超时，单独复跑通过且退出码为 0。
 

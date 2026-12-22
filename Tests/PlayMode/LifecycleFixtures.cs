@@ -55,11 +55,19 @@ public class LifecycleFixtures : IPrebuildSetup, IPostBuildCleanup
         File.WriteAllText(config.assetRoot + "/External.txt", "External bundle owner");
         UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport);
         Directory.CreateDirectory(config.bundleDirectory);
+        // 夹具由当前编辑器加载，跟随编辑器宿主平台，避免 Linux CI 为本地测试额外安装 Windows 模块。
+#if UNITY_EDITOR_LINUX
+        const UnityEditor.BuildTarget hostTarget = UnityEditor.BuildTarget.StandaloneLinux64;
+#elif UNITY_EDITOR_OSX
+        const UnityEditor.BuildTarget hostTarget = UnityEditor.BuildTarget.StandaloneOSX;
+#else
+        const UnityEditor.BuildTarget hostTarget = UnityEditor.BuildTarget.StandaloneWindows64;
+#endif
         var manifest = UnityEditor.BuildPipeline.BuildAssetBundles(config.bundleDirectory, new[] {
             new UnityEditor.AssetBundleBuild { assetBundleName = "audit_target", assetNames = new[] { prefabPath } },
             new UnityEditor.AssetBundleBuild { assetBundleName = "audit_shared", assetNames = new[] { materialPath } },
             new UnityEditor.AssetBundleBuild { assetBundleName = "audit_external", assetNames = new[] { config.assetRoot + "/External.txt" } }
-        }, UnityEditor.BuildAssetBundleOptions.ChunkBasedCompression, UnityEditor.BuildTarget.StandaloneWindows64);
+        }, UnityEditor.BuildAssetBundleOptions.ChunkBasedCompression, hostTarget);
         if (manifest == null) throw new Exception("Lifecycle fixture AB build failed");
 #endif
     }

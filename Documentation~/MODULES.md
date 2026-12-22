@@ -4,7 +4,7 @@
 
 ## 导出
 
-在框架 Git 仓库根目录运行以下命令。需要 Git 和 Python 3.9 或更新版本，无需额外 Python 库。
+在完整框架 Git 仓库根目录运行以下命令。需要 Git 和 Python 3.9 或更新版本，无需额外 Python 库。已经取得导出目录时，直接按下文安装即可。
 
 ```sh
 python3 -B Tools/ci/test_export_upm.py
@@ -41,4 +41,7 @@ Windows 也可使用 `py -3`。请把示例输出路径替换为 **Unity 项目�
 
 - 分包保留运行时程序集名、原脚本和资产的 `.meta`。共用父目录及新生成的 asmdef 分配稳定的独立 GUID。导出检查内部程序集依赖、重复 GUID 及常用 Unity 文本资产对其他扩展或已剔除资产的引用。外部包、运行时字符串加载和用户项目中的序列化引用仍需在 Unity 中验证。
 - 生成的包不含 `Tests`、`Samples~`、跨模块演示、教学场景和 `Runtime/Shader`。需要 `UPandaGF.Visuals`、暗角预制体、教学 Shader 或完整回归环境时，请保留完整安装。不要把完整包的示例直接导入只装了核心的工程。
-- 核心包随附完整仓库的第三方声明和许可文本。其中 Shader 教学素材、XR 暗角资产及其引用路径仅存在于完整仓库。发布前请复核第三方声明、上游版本和本次导出的文件清单。导出命令只生成本地目录，不发布到注册表。
+- 从 `1.0.0-rc.1` 起，导出目录也排除 `Editor/AssetBundleTools`，其中包含 Asset Bundle Browser 和配套的分类、上传工具。原仓库源码、图标和 GUID 保留。依赖 Browser 菜单、`Build All` 或其编辑器类型的项目需使用完整安装。
+- 核心包仍支持加载 AssetBundle、热更新及 `FrameworkBuildPipeline` 构建 Player。Player 构建不会自动生成 AB。使用 AB 模式时，需先通过完整安装的打包工具或项目自有流程生成目标平台的主包、依赖包和 `StreamingAssets/Data/assetData.assetref`，再将产物接入宿主。使用 `NoAssetBundle` 时无需这一步。
+- 每个分包保留框架 `LICENSE`。核心包保留 `THIRD_PARTY_NOTICES.md`、`Documentation~/LICENSES/` 和 ExcelDataReader 3.6.0 两份 DLL。导出会检查许可与声明文件和源码一致、两份 DLL 的位置和 SHA-256，并拒绝额外 DLL、已排除目录的文件及沿用其 GUID 的副本。
+- Asset Bundle Browser 与 XR 暗角资产的具体上游版本、教学贴图来源仍待核对。导出检查无法判断素材授权，也无法识别所有更换 GUID 的副本。对外发布前仍需复核来源和文件清单。导出命令只生成本地目录，不发布到注册表。

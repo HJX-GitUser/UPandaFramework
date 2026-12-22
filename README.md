@@ -2,7 +2,7 @@
 
 Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行时提供场景、资源、热更、UI、音频、存档、输入、HTTP、对象池、日志、系统设置、本地多语言和帧调度，`Runtime/Game` 提供可选玩法组件，`Editor` 提供打包与内容工具。以源码方式导入时，请一并保留 `.meta`，以便 Unity 恢复脚本、场景、预制体和材质引用。
 
-**0.9.9**　新增[核心包与五个可选扩展](Documentation~/MODULES.md)和[按路径只读查询面板](Runtime/UI/UIMgr/README.md)的接口，修复 [AssetBundle 变体](Editor/AssetBundleTools/README.md)混用文件夹与单个资源时的误报和漏报。现有完整安装可直接升级。
+**1.0.0-rc.1**　候选版修复启动关停重入和日志积压，统一日志落盘目录，新增可复用列表的面板查询和[运行时 API 基线](Documentation~/API.md)。从旧版升级请检查[路径、输入与分包差异](Documentation~/MIGRATION-0.9.md)。
 
 **开发工具**　在 Unity 打开 `UPandaGF → 框架 → 运行总览`，播放时查看启动步骤、资源引用、场景作用域、计时器和面板池。独立 UI 场景也可以直接查看。参见[脚本模板与运行总览](Editor/README.md)和[面板池回收](Runtime/UI/UIMgr/README.md#面板池与诊断)。
 
@@ -20,7 +20,7 @@ Unity 客户端基础框架。`UPGameRoot` 负责启动和服务装配，运行�
 
 最低版本为 **Unity 2021.3 LTS**。框架使用 Unity 2021.3.45f2c1 与 2022.3.53f1c1 做本地验证。输入后端、安装方式和平台覆盖范围见[测试说明](Tests/README.md)。
 
-[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [0.9.9 升级检查](Documentation~/MIGRATION-0.9.md)
+[Gitee](https://gitee.com/he-jinxian/upanda-framework.git) · [GitHub](https://github.com/HJX-GitUser/UPandaFramework.git) · [常见问题](Documentation~/FAQ.md) · [候选版升级检查](Documentation~/MIGRATION-0.9.md)
 
 > 历史验证报告保存在框架仓库外，随包提供[测试说明和验证范围](Tests/README.md)。
 

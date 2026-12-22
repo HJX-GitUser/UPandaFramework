@@ -575,7 +575,7 @@ Unity Test Runner 选择 EditMode/PlayMode；完整测试适合隔离宿主，�
 
 ### Q8.2 当前测试基线是多少？
 
-以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 186、461 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
+以 [CI 工作流](../.github/workflows/ci.yml) 的 `minTests` 和本次实际报告为准。当前框架的 EditMode、PlayMode 分别至少通过 187、479 项，宿主用例不计入。UI 部分包含 Phase 1/2、热更新、池、事件绑定和数据绑定用例。
 
 ### Q8.3 构建 Player 前必须做什么？
 

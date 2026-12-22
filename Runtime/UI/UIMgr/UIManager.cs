@@ -1257,16 +1257,19 @@ namespace UPandaGF
 
         public IReadOnlyList<UIPanelHandle> GetOpenPanels(E_UI_Layer? layer = null)
         {
-            List<UIPanelHandle> result = new List<UIPanelHandle>();
-            List<PanelRecord> records = layers.Snapshot();
-            for (int i = 0; i < records.Count; i++)
-            {
-                PanelRecord record = records[i];
-                if (record == null) continue;
-                if (layer.HasValue && record.layer != layer.Value) continue;
-                result.Add(new UIPanelHandle(this, record.path, record.panelType, record.layer, record.generation));
-            }
+            var result = new List<UIPanelHandle>(panelRecords.Count);
+            CopyOpenPanelsTo(result, layer);
             return result;
+        }
+
+        /// <summary>
+        /// 按层序将已打开的面板句柄写入调用方列表，先清空原内容。主线程调用，可复用列表做高频查询。
+        /// 同一代面板复用句柄，关闭再打开不会让之前的句柄重新生效。
+        /// </summary>
+        public void CopyOpenPanelsTo(List<UIPanelHandle> destination, E_UI_Layer? layer = null)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            layers.CopyHandles(this, destination, layer);
         }
 
         internal UIPanelState GetPanelState(string path, int generation)

@@ -34,10 +34,19 @@ public static class FirstScene
 | Logging / Data | 初始化日志和旧二进制数据服务。 |
 | ContentUpdate / Assets | AB 模式准备清单，再初始化主包和资源后端。 |
 | Services / Settings / Localization / UI | 组装 `IGameServices`（含设置与本地化服务），加载并应用玩家设置（音频/画质/显示/输入），再加载语言表，最后把资源服务接入 UI。 |
-| 外部步骤 | `ConfigureLifecycle` 允许注册 `IStartupModule`，注册完成后与内建步骤一同运行。 |
+| 外部步骤 | `ConfigureLifecycle` 在启动前同步注册 `IStartupModule`，外部模块按注册顺序在 UI 之后启动。 |
 | 发布就绪 | 为已加载场景绑定 `IGameServicesConsumer`，广播 `GFLoadedEvent`。后续场景加载时继续扫描场景中的消费者。 |
 
 `InitializeAsync()` 与 `WaitUntilReadyAsync()` 使用同一次启动。调用方 token 取消自己的等待，根级关闭使用 `ShutdownAsync()`。`State`、`InitializationError` 和 `StartupMetrics` 可定位运行阶段、错误和耗时。内建步骤失败后，协调器逆序执行已进入步骤注册的清理。对计划内重建，先等待旧根关闭，再销毁旧对象和创建新根。 [StartupLifecycle.cs](../../Core/StartupLifecycle.cs)
+
+| 情况 | 等待结果与通知 |
+| --- | --- |
+| 注册回调抛错 | 尚未进入内建步骤。启动失败一次，原始错误保留在 `InitializationError`，晚到的等待者得到同一次失败。 |
+| 启动模块自行抛出 `OperationCanceledException` | 该模块也参与回滚。回滚正常时等待任务为取消状态，根状态为 `Failed`，广播一次 `GFLoadedFailedEvent`。 |
+| 调用方取消自己的等待 | 共享启动继续，取消本身不会发布失败通知，也不会改变安全模式计数。 |
+| 启动中或首次场景注入时主动关停 | 停止继续注入，正常取消时不发布就绪或失败通知，安全模式计数不变。关停后不再接受新的等待请求。 |
+
+检查 `IsInitFailed` 或 `InitializationError` 可帮助识别模块主动取消。注册和启动回调不能同步阻塞等待整条启动链或关停链结束。关停时即使取消回调发生异常，也会继续执行清理，并通过关停任务报告异常。针对这些边界的回归见 [RootStartupBoundaryTests.cs](../../../Tests/PlayMode/RootStartupBoundaryTests.cs)。
 
 `IGameServicesConsumer.Configure(IGameServices)` 适合接收场景服务。初始场景的 `Awake` 可能早于注入，运行时实例化的对象需要显式装配。外部启动步骤已经位于启动任务内部，应使用自身接收的依赖，避免在 `StartAsync` 中再等待 `WaitUntilReadyAsync()`。 [服务契约](../../Contracts/Services.cs)
 
@@ -79,8 +88,7 @@ public sealed class ProfileInstaller : MonoBehaviour, IGameServiceInstaller
 ## 当前边界
 
 - `SourceRef` 表示启动热更返回给根的清单。关闭热更时，`AssetsLoader` 可以自行读取随包清单，根的 `SourceRef` 此时仍可能为空。就绪以等待任务或根的就绪状态为准。
-- 启动步骤的普通失败会发布失败事件。注册回调直接抛异常，或模块主动抛出取消异常，当前会绕过该通知的部分路径。需要掌握启动结果的业务应处理等待任务的异常。
-- 场景绑定会执行用户的 `Configure`。若回调同步发起关停，当前成功通知仍可能发出。销毁根也只会发起异步清理，依赖清理完成的逻辑应显式等待关闭。
+- 场景绑定会执行用户的 `Configure`，单个组件抛错会隔离并记录。已开始派发的就绪事件按事件中心的监听快照执行。销毁根只发起异步清理，依赖清理完成的逻辑应显式等待关闭。
 - `enableAssetUpdate` 控制内容包更新。`GameLaunchExample.loadHotUpdateScripts` 单独控制 DLL 加载。两者的资源准备、失败点和验证不同。
 
 ## 相关文档

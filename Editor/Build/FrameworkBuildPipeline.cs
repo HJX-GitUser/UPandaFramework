@@ -23,6 +23,9 @@ namespace UPandaGF.GFEditor
 
         /// <summary>CI 入口：UPANDA_VERSION 环境变量存在时注入 PlayerSettings.bundleVersion。</summary>
         public static BuildReport Build(BuildTarget target, BuildTargetGroup group, string relativeOutput)
+            => Build(target, group, relativeOutput, BuildOptions.None);
+
+        private static BuildReport Build(BuildTarget target, BuildTargetGroup group, string relativeOutput, BuildOptions flags)
         {
             // Android Tools 不接受非 ASCII 工程路径；提前给出可操作的错误，而不是在 BuildPlayer 里抛 UnityException。
             if (target == BuildTarget.Android) EnsureAndroidPathIsAscii();
@@ -46,7 +49,7 @@ namespace UPandaGF.GFEditor
                 locationPathName = output,
                 target = target,
                 targetGroup = group,
-                options = BuildOptions.None
+                options = flags
             };
             BuildReport report = BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
@@ -78,7 +81,10 @@ namespace UPandaGF.GFEditor
                 if (string.IsNullOrEmpty(output)) output = GetCommandLineValue("-buildPath");
                 output = NormalizeBuildOutput(output, target);
 
-                BuildReport report = Build(target, group, output);
+                // 开发包只用于主动请求的性能验证，菜单和常规发布仍构建正式包。
+                bool development = Array.Exists(Environment.GetCommandLineArgs(),
+                    arg => string.Equals(arg, "-upandaDevelopment", StringComparison.OrdinalIgnoreCase));
+                BuildReport report = Build(target, group, output, development ? BuildOptions.Development : BuildOptions.None);
                 EditorApplication.Exit(report != null && report.summary.result == BuildResult.Succeeded ? 0 : 1);
             }
             catch (Exception e)
@@ -241,14 +247,14 @@ namespace UPandaGF.GFEditor
             {
                 throw new InvalidOperationException(
                     "AssetBundle 产物目录不存在：" + directory
-                    + "\n请先在 UPandaGF → AB包工具 → AssetBundle Browser 中执行 Build All，"
+                    + "\n请先为目标平台生成随包 AB。完整安装可在 UPandaGF → AB包工具 → AssetBundle Browser 中执行 Build All，"
                     + "并确认目标平台与 bundleTarget=" + config.bundleTarget + " 一致。");
             }
             if (Directory.GetFiles(directory, "*.manifest", SearchOption.TopDirectoryOnly).Length == 0)
             {
                 throw new InvalidOperationException(
                     "AssetBundle 产物目录中没有 .manifest：" + directory
-                    + "\n目录可能是旧构建或只拷贝了部分包，请重新执行 Build All。");
+                    + "\n请重新构建并复制完整的目标平台 AB 和清单。");
             }
         }
     }

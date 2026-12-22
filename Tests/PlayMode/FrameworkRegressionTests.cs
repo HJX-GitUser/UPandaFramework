@@ -181,7 +181,7 @@ public class FrameworkRegressionTests
         Assert.IsNull(pending.Result);
         yield return null;
         yield return null;
-        Assert.IsFalse(manager.panelDic.ContainsKey("UI/Canvas"));
+        Assert.IsFalse(manager.OpenPanelsByPath.ContainsKey("UI/Canvas"));
         Assert.AreEqual(0, loader.GetAssetsRefCount<GameObject>("UI/Canvas"));
     }
     private static List<RecordFrame> SampleFrames()
