@@ -6,13 +6,13 @@
 
 1. 沿用 `GameRootConfig.json` v2 和内嵌 `logConfig`。[文件输出](../Runtime/Diagnostics/README.md#文件输出)的相对目录统一以 `Application.persistentDataPath` 为准。更新日志收集脚本，历史日志留在原位置。绝对目录需有写入权限。
 2. 组件初始化时主动关停会取消就绪等待，后续组件不再注入。业务注册抛错和模块自身取消会触发失败事件，主动关停与单个等待者取消无需弹启动失败提示。详见[启动时序](../Runtime/Composition/GameRoot/README.md)。
-3. 查询已打开面板可直接使用 `OpenPanelsByPath`，需要按层遍历时用 `GetOpenPanels` 或复用列表的 `CopyOpenPanelsTo`。旧字段仍可读取，详见 [UI 迁移](MIGRATION-UI.md)。
+3. 查询已打开面板可直接使用 `OpenPanelsByPath`，需要按层遍历时用 `GetOpenPanels` 或复用列表的 `CopyOpenPanelsTo`。详见 [UI 迁移](MIGRATION-UI.md)。
 4. 保留默认完整安装时依赖不变。切换[独立分包](MODULES.md)前确认项目是否依赖内置 AssetBundle 打包菜单、Visuals、教学素材或演示。建议先核对[运行时 API](API.md)，再验证业务场景的序列化引用、动态资源路径及存档升级。
 
 ## 从 0.9.8 升级
 
 1. 原有完整安装可以继续使用。只需核心或部分玩法时，请在项目副本中按[分包说明](MODULES.md)切换，确认场景、预制体、业务 asmdef 和 Resources 路径均有对应模块。使用教学 Shader、Visuals 或跨模块演示的项目请保留完整安装。
-2. 将读取 `UIManager.panelDic` 的代码逐步迁移到 `OpenPanelsByPath`。旧字段仍可读取，开关面板请调用管理器接口。遍历时需要关闭面板请用 `GetOpenPanels()` 的快照。自定义 `IUIService` 无需修改。
+2. `UIManager.panelDic` 已移除。按路径读取用 `OpenPanelsByPath`，遍历时需要关闭面板请用 `GetOpenPanels()` 的快照。自定义 `IUIService` 需要实现 `BeginOpen(Type, object)`，让调用方可以按代次取消加载。
 3. 对混用目录和单独分配资源的 AssetBundle 变体重新检查。比较时按区分大小写的文件主名计数，忽略扩展名和路径。若出现新警告，请确认同名文件的份数和额外分配项。
 4. 日志设置只保存在 `GameRootConfig.json` 的 `logConfig` 中。已移除独立文件、组件上的日志字段和手动生成、导入工具。升级前若有自定义值，请在 `UPGameRoot → 日志与调试 → 日志输出设置` 填入并保存场景。v1 和未标明版本的根配置读入后统一为 v2，缺少的字段使用默认值。启动代码由根节点初始化日志，项目脚本不再单独初始化 `DebugerInit`。[日志配置说明](../Runtime/Diagnostics/README.md#配置日志输出)
 5. `EnableDebugModel=false` 会禁止根节点管理的控制台订阅和打开，包括错误自动弹出。需要保留手动打开时，请开启调试并关闭控制台的 `OpenOnError`。未定义 `OPEN_PLOG` 时，`PLogger.InitLog` 仍会应用 `openError` 等运行设置，请核对根配置的错误开关。

@@ -12,11 +12,9 @@ namespace UPandaGF
     public interface IAssetsLoader
     {
         /// <summary>
-        /// 加载AB包资源
+        /// 按当前资源模式返回裸对象。Resources 保留到清理闲置缓存，AB 由 ReleaseLegacyBundles 统一归还。
+        /// 需要明确控制持有时间时优先使用 Services.Assets.AcquireAsync。
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="path"></param>
-        /// <returns></returns>
         Task<T> LoadAsync<T>(string path) where T : UnityEngine.Object;
         void LoadAsync<T>(string path, UnityAction<T> callback) where T : UnityEngine.Object;
         Task<UnityEngine.Object> LoadAsync(string path, System.Type type);

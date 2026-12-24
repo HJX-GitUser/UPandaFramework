@@ -39,12 +39,6 @@ namespace UPandaGF
     public class UIManager : MonoBehaviour, IUIService
     {
         /// <summary>
-        /// 旧代码按路径读取面板的兼容字段。请勿写入或替换，按路径查询请使用 <see cref="OpenPanelsByPath"/>。
-        /// </summary>
-        public Dictionary<string, BasePanel> panelDic = new Dictionary<string, BasePanel>();
-        private Dictionary<string, BasePanel> legacyPanelMirror;
-
-        /// <summary>
         /// 按 UILoadInfo.loadPath 查询已打开面板的实时只读视图。请在主线程读取，遍历期间不要开关面板。
         /// 按层序遍历或需要在遍历中关闭面板时，请先调用 <see cref="GetOpenPanels"/> 获取句柄快照。
         /// </summary>
@@ -107,8 +101,9 @@ namespace UPandaGF
             public int generation;
             public bool closed;
             public float startedAt;
-            public readonly TaskCompletionSource<BasePanel> completion =
-                new TaskCompletionSource<BasePanel>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public UIPanelHandle handle;
+            public readonly TaskCompletionSource<UIPanelState> completion =
+                new TaskCompletionSource<UIPanelState>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         private sealed class ToastRequest
@@ -129,7 +124,10 @@ namespace UPandaGF
         private int instancesCreated;
         private int instancesDestroyed;
         private int generationSeed;
-        private bool toastPumpRunning;
+        private CancellationTokenSource toastPump;
+        private bool resetting;
+        private int resetVersion;
+        private int focusInputFrame = -1;
         private bool destroyed;
         private bool pipelineHooked;
         private bool sceneLoadedHooked;
@@ -257,21 +255,6 @@ namespace UPandaGF
         {
             if (gameServices != null && gameServices.Settings != null)
                 gameServices.Settings.Changed -= OnSettingsChanged;
-        }
-
-
-        /// <summary>
-        /// 兼容旧接入：把旧的资源门面转成 IAssetService（内部仍然只有一条加载路径）。
-        /// </summary>
-        [Obsolete("UIManager 只通过 IAssetService 取资源；请改用 Configure(IAssetService) 或 services.Assets。")]
-        public void SetResourcesLoader(IAssetsLoader loader, ResourcesLoader resources)
-        {
-            if (assetService != null) return;
-            log.Warning("[UIManager] SetResourcesLoader 已过时：内部将转换为 IAssetService。");
-            if (loader != null && !(loader is AssetsLoader))
-                log.Warning("[UIManager] 传入的 IAssetsLoader 不是 AssetsLoader，无法转换，已忽略。");
-            if (resources == null && !(loader is AssetsLoader)) return;
-            Configure(new AssetService(resources, loader as AssetsLoader), log);
         }
 
         void Reset()
@@ -750,63 +733,59 @@ namespace UPandaGF
         public async void ShowPanel<T>(object panelArg = null, UnityAction<T> callBack = null) where T : BasePanel
         {
             T panel = null;
-            try { panel = await ShowPanelAsync<T>(panelArg); }
+            try { panel = (await OpenAsync<T>(panelArg))?.Panel; }
             catch (Exception e) { log.LogException(e); }
             ResourcesLoader.InvokeCallbacks(callBack, panel);
         }
 
-        public Task<T> ShowPanelAsync<T>(object panelArg = null) where T : BasePanel => ShowPanelCoreAsync<T>(null, panelArg);
+        public async Task<T> ShowPanelAsync<T>(object panelArg = null) where T : BasePanel =>
+            (await OpenAsync<T>(panelArg))?.Panel;
 
-        public Task<T> ShowPanelInScopeAsync<T>(ILifetimeScope scope, object panelArg = null) where T : BasePanel
-        {
-            if (scope == null) throw new ArgumentNullException(nameof(scope));
-            return ShowPanelCoreAsync<T>(scope, panelArg);
-        }
+        public async Task<T> ShowPanelInScopeAsync<T>(ILifetimeScope scope, object panelArg = null) where T : BasePanel =>
+            (await OpenInScopeAsync<T>(scope, panelArg))?.Panel;
 
-        public async Task<UIPanelHandle<T>> OpenAsync<T>(object panelArg = null) where T : BasePanel
-        {
-            BasePanel panel = await ShowPanelCoreAsync<T>(null, panelArg);
-            return CreateHandle<T>(panel);
-        }
+        public UIPanelHandle BeginOpen(Type panelType, object panelArg = null) =>
+            BeginOpenCore(panelType, null, panelArg);
 
-        public async Task<UIPanelHandle<T>> OpenInScopeAsync<T>(ILifetimeScope scope, object panelArg = null) where T : BasePanel
-        {
-            if (scope == null) throw new ArgumentNullException(nameof(scope));
-            BasePanel panel = await ShowPanelCoreAsync<T>(scope, panelArg);
-            return CreateHandle<T>(panel);
-        }
+        public Task<UIPanelHandle<T>> OpenAsync<T>(object panelArg = null) where T : BasePanel =>
+            WaitForOpen<T>(BeginOpen(typeof(T), panelArg));
 
-        /// <summary>
-        /// 非泛型打开：热更新程序集在运行时才知道面板类型时使用；只依赖 Type，不触发 AOT 泛型实例化。
-        /// </summary>
-        public async Task<UIPanelHandle> OpenAsync(Type panelType, object panelArg = null)
-        {
-            BasePanel panel = await ShowPanelCoreAsync(panelType, null, panelArg);
-            return CreateHandle(panel);
-        }
+        public Task<UIPanelHandle<T>> OpenInScopeAsync<T>(ILifetimeScope scope, object panelArg = null) where T : BasePanel =>
+            WaitForOpen<T>(BeginOpenCore(typeof(T), scope ?? throw new ArgumentNullException(nameof(scope)), panelArg));
 
-        public async Task<UIPanelHandle> OpenInScopeAsync(Type panelType, ILifetimeScope scope, object panelArg = null)
-        {
-            if (scope == null) throw new ArgumentNullException(nameof(scope));
-            BasePanel panel = await ShowPanelCoreAsync(panelType, scope, panelArg);
-            return CreateHandle(panel);
-        }
+        public Task<UIPanelHandle> OpenAsync(Type panelType, object panelArg = null) =>
+            WaitForOpen(BeginOpen(panelType, panelArg));
+
+        public Task<UIPanelHandle> OpenInScopeAsync(Type panelType, ILifetimeScope scope, object panelArg = null) =>
+            WaitForOpen(BeginOpenCore(panelType, scope ?? throw new ArgumentNullException(nameof(scope)), panelArg));
 
         /// <summary>按 UILoadInfo.loadPath 打开已注册的面板类型；适合热更配置/表驱动。</summary>
-        public async Task<UIPanelHandle> OpenAsync(string loadPath, object panelArg = null)
+        public Task<UIPanelHandle> OpenAsync(string loadPath, object panelArg = null)
         {
+            if (destroyed || resetting) return Task.FromResult<UIPanelHandle>(null);
             Type panelType = registry.ResolvePanelType(loadPath, log);
-            if (panelType == null)
-            {
-                log.Error("[UIManager] 未注册的面板路径：" + loadPath);
-                return null;
-            }
-            return await OpenAsync(panelType, panelArg);
+            if (panelType != null) return OpenAsync(panelType, panelArg);
+            log.Error("[UIManager] 未注册的面板路径：" + loadPath);
+            return Task.FromResult<UIPanelHandle>(null);
+        }
+
+        // 等待时只持有原请求的句柄。池化对象即使同帧关开且引用未变，也不会串到新代次。
+        private static async Task<UIPanelHandle> WaitForOpen(UIPanelHandle handle)
+        {
+            if (handle == null) return null;
+            if (handle.completion != null && await handle.completion != UIPanelState.Opened) return null;
+            return handle.IsOpen && handle.Panel != null ? handle : null;
+        }
+
+        private static async Task<UIPanelHandle<T>> WaitForOpen<T>(UIPanelHandle handle) where T : BasePanel
+        {
+            if (await WaitForOpen(handle) == null || !(handle.Panel is T)) return null;
+            return new UIPanelHandle<T>(handle.owner, handle.path, handle.panelType, handle.layer, handle.generation);
         }
 
         public Task<UIPanelHandle<T>> ShowToastAsync<T>(object panelArg = null, float duration = 1.5f) where T : BasePanel
         {
-            if (destroyed) return Task.FromResult<UIPanelHandle<T>>(null);
+            if (destroyed || resetting) return Task.FromResult<UIPanelHandle<T>>(null);
 
             UILoadInfoAttribute info = registry.GetLoadInfo(typeof(T));
             if (info == null || info.ui_Layer != E_UI_Layer.Toast)
@@ -824,13 +803,13 @@ namespace UPandaGF
                 complete = handle => completion.TrySetResult(handle as UIPanelHandle<T>),
                 duration = duration
             });
-            if (!toastPumpRunning) _ = PumpToastQueueAsync();
+            if (toastPump == null) _ = PumpToastQueueAsync();
             return completion.Task;
         }
 
         public Task<UIPanelHandle> ShowToastAsync(Type panelType, object panelArg = null, float duration = 1.5f)
         {
-            if (destroyed) return Task.FromResult<UIPanelHandle>(null);
+            if (destroyed || resetting) return Task.FromResult<UIPanelHandle>(null);
 
             UILoadInfoAttribute info = registry.GetLoadInfo(panelType);
             if (info == null || info.ui_Layer != E_UI_Layer.Toast)
@@ -848,29 +827,29 @@ namespace UPandaGF
                 complete = handle => completion.TrySetResult(handle),
                 duration = duration
             });
-            if (!toastPumpRunning) _ = PumpToastQueueAsync();
+            if (toastPump == null) _ = PumpToastQueueAsync();
             return completion.Task;
         }
 
         private async Task PumpToastQueueAsync()
         {
-            if (toastPumpRunning) return;
-            toastPumpRunning = true;
+            var pump = toastPump = new CancellationTokenSource();
             try
             {
-                while (!destroyed && toastQueue.Count > 0)
+                while (!pump.IsCancellationRequested && toastQueue.Count > 0)
                 {
                     ToastRequest request = toastQueue.Dequeue();
                     UIPanelHandle handle = null;
                     try { handle = await request.open(); }
                     catch (Exception e) { log.LogException(e); }
 
-                    request.complete?.Invoke(handle);
-                    if (handle == null) continue;
+                    request.complete?.Invoke(pump.IsCancellationRequested ? null : handle);
+                    if (handle == null || pump.IsCancellationRequested) continue;
 
                     if (request.duration > 0f)
                     {
-                        try { await Task.Delay(TimeSpan.FromSeconds(request.duration)); }
+                        try { await Task.Delay(TimeSpan.FromSeconds(request.duration), pump.Token); }
+                        catch (OperationCanceledException) { return; }
                         catch (Exception e) { log.LogException(e); }
                     }
                     if (handle.IsOpen) await handle.CloseAsync();
@@ -878,36 +857,14 @@ namespace UPandaGF
             }
             finally
             {
-                toastPumpRunning = false;
-                if (!destroyed && toastQueue.Count > 0) _ = PumpToastQueueAsync();
+                if (ReferenceEquals(toastPump, pump)) toastPump = null;
+                pump.Dispose();
             }
         }
 
-        private UIPanelHandle CreateHandle(BasePanel panel)
+        private UIPanelHandle BeginOpenCore(Type panelType, ILifetimeScope scope, object panelArg)
         {
-            if (panel == null) return null;
-            UILoadInfoAttribute info = registry.GetLoadInfo(panel.GetType());
-            if (info == null) return null;
-            if (!panelRecords.TryGetValue(info.loadPath, out PanelRecord record)) return null;
-            return new UIPanelHandle(this, record.path, record.panelType, record.layer, record.generation);
-        }
-
-        private UIPanelHandle<T> CreateHandle<T>(BasePanel panel) where T : BasePanel
-        {
-            UIPanelHandle handle = CreateHandle(panel);
-            if (handle == null) return null;
-            return new UIPanelHandle<T>(this, handle.path, handle.panelType, handle.layer, handle.generation);
-        }
-
-        private async Task<T> ShowPanelCoreAsync<T>(ILifetimeScope scope, object panelArg) where T : BasePanel
-        {
-            BasePanel panel = await ShowPanelCoreAsync(typeof(T), scope, panelArg);
-            return panel as T;
-        }
-
-        private async Task<BasePanel> ShowPanelCoreAsync(Type panelType, ILifetimeScope scope, object panelArg)
-        {
-            if (destroyed || (scope != null && scope.Token.IsCancellationRequested)) return null;
+            if (destroyed || resetting || (scope != null && scope.Token.IsCancellationRequested)) return null;
             if (!registry.TryRegister(panelType, log, out UILoadInfoAttribute info)) return null;
 
             string path = info.loadPath;
@@ -936,7 +893,7 @@ namespace UPandaGF
                     if (!IsCurrent(record)) return null;
                     try { record.panel.OnRefresh(panelArg); }
                     catch (Exception e) { log.LogException(e); }
-                    return record.panel;
+                    return IsCurrent(record) ? record.snapshotHandle : null;
                 }
             }
 
@@ -953,8 +910,7 @@ namespace UPandaGF
                     return null;
                 }
 
-                BasePanel shared = await pending.completion.Task;
-                return ValidateResult(path, shared, panelType, scope);
+                return pending.handle;
             }
 
             pending = new PendingPanel
@@ -966,14 +922,14 @@ namespace UPandaGF
                 generation = ++generationSeed,
                 startedAt = Time.realtimeSinceStartup
             };
+            pending.handle = new UIPanelHandle(this, path, panelType, info.ui_Layer, pending.generation,
+                pending.completion.Task);
             pendingPanels[path] = pending;
             if (scope != null)
                 pending.cancellation = scope.Token.Register(() => CancelPending(path, pending));
 
             _ = CreatePanel(info, pending);
-
-            BasePanel panel = await pending.completion.Task;
-            return ValidateResult(path, panel, panelType, scope);
+            return pending.handle;
         }
 
         private async Task CreatePanel(UILoadInfoAttribute info, PendingPanel pending)
@@ -1031,6 +987,7 @@ namespace UPandaGF
                     scope = pending.scope,
                     state = PanelState.Open,
                     generation = pending.generation,
+                    snapshotHandle = pending.handle,
                     layer = info.ui_Layer,
                     order = info.order,
                     modal = info.modal,
@@ -1043,7 +1000,6 @@ namespace UPandaGF
                     loadMilliseconds = (Time.realtimeSinceStartup - pending.startedAt) * 1000.0
                 };
                 panelRecords[path] = record;
-                SyncLegacyPanel(path);
                 pendingPanels.Remove(path);
 
                 // 从这里开始面板对象由记录和销毁回调接管，finally 不再重复 Destroy。
@@ -1094,7 +1050,7 @@ namespace UPandaGF
                     log.LogException(e);
                     record.openMilliseconds = (Time.realtimeSinceStartup - openStartedAt) * 1000.0;
                     CloseRecord(record);
-                    pending.completion.TrySetResult(null);
+                    pending.completion.TrySetResult(UIPanelState.Failed);
                     return;
                 }
                 record.openMilliseconds = (Time.realtimeSinceStartup - openStartedAt) * 1000.0;
@@ -1102,11 +1058,11 @@ namespace UPandaGF
                 // OnOpen 内可能自关闭或重开；只有记录仍是当前实例且仍处于 Open 才算成功。
                 if (!IsCurrent(record) || record.state != PanelState.Open)
                 {
-                    pending.completion.TrySetResult(null);
+                    pending.completion.TrySetResult(UIPanelState.Closed);
                     return;
                 }
 
-                pending.completion.TrySetResult(panel);
+                pending.completion.TrySetResult(UIPanelState.Opened);
             }
             catch (OperationCanceledException)
             {
@@ -1118,16 +1074,18 @@ namespace UPandaGF
             }
             finally
             {
+                bool pendingAtExit = IsPendingActive(path, pending);
+                if (pendingAtExit) pendingPanels.Remove(path);
+                pending.completion.TrySetResult(pendingAtExit ? UIPanelState.Failed : UIPanelState.Closed);
                 pending.cancellation.Dispose();
                 pending.requestCts?.Dispose();
-                prefabLease?.Dispose();
+                try { prefabLease?.Dispose(); }
+                catch (Exception e) { log.LogException(e); }
                 if (instance != null)
                 {
                     Destroy(instance);
                     instancesDestroyed++;
                 }
-                if (IsPendingActive(path, pending)) pendingPanels.Remove(path);
-                pending.completion.TrySetResult(null);
             }
         }
 
@@ -1135,23 +1093,6 @@ namespace UPandaGF
         private void AttachResourceLease(GameObject instance, AssetLease<GameObject> lease, string path, BasePanel panel)
         {
             instance.AddComponent<PanelResourceLease>().Initialize(lease, () => OnPanelDestroyed(path, panel));
-        }
-
-        private BasePanel ValidateResult(string path, BasePanel panel, Type panelType, ILifetimeScope scope)
-        {
-            if (destroyed || panel == null) return null;
-            if (scope != null && scope.Token.IsCancellationRequested) return null;
-            if (!panelRecords.TryGetValue(path, out PanelRecord record) ||
-                !ReferenceEquals(record.panel, panel) ||
-                record.state != PanelState.Open)
-                return null;
-
-            if (panelType == null || !panelType.IsInstanceOfType(panel))
-            {
-                log.Error("[UIManager] 面板类型与请求不匹配：" + path);
-                return null;
-            }
-            return panel;
         }
 
         private void CancelPending(string path, PendingPanel pending)
@@ -1163,7 +1104,7 @@ namespace UPandaGF
 
             try { pending.requestCts?.Cancel(); }
             catch (Exception e) { log.LogException(e); }
-            pending.completion.TrySetResult(null);
+            pending.completion.TrySetResult(UIPanelState.Closed);
         }
 
         /// <summary>关闭已显示面板，并使尚未完成的打开请求返回 null。</summary>
@@ -1187,6 +1128,7 @@ namespace UPandaGF
                     return;
                 }
                 CancelPending(path, pending);
+                return;
             }
 
             if (!panelRecords.TryGetValue(path, out PanelRecord record)) return;
@@ -1269,7 +1211,23 @@ namespace UPandaGF
         public void CopyOpenPanelsTo(List<UIPanelHandle> destination, E_UI_Layer? layer = null)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
-            layers.CopyHandles(this, destination, layer);
+            layers.CopyHandles(destination, layer);
+        }
+
+        internal bool CanReceiveFocusInput(BasePanel panel)
+        {
+            if (destroyed || resetting || panel == null || !panel.isActiveAndEnabled) return false;
+            PanelRecord top = layers.BackTarget();
+            return top != null && top.panel == panel && !top.paused && top.openCompleted &&
+                   (top.group == null || top.group.interactable);
+        }
+
+        // 回调可能同步关掉当前面板；同一帧的按键不能再被下一层读取。
+        internal bool TryClaimFocusInput(BasePanel panel)
+        {
+            if (focusInputFrame == Time.frameCount || !CanReceiveFocusInput(panel)) return false;
+            focusInputFrame = Time.frameCount;
+            return true;
         }
 
         internal UIPanelState GetPanelState(string path, int generation)
@@ -1302,29 +1260,9 @@ namespace UPandaGF
             CloseRecord(record);
         }
 
-        /// <summary>正常开关只同步一项。字段被替换时恢复原引用，条目数量异常时从管理器记录重建。</summary>
-        private void SyncLegacyPanel(string path = null)
-        {
-            if (legacyPanelMirror == null)
-            {
-                legacyPanelMirror = panelDic != null && ReferenceEquals(panelDic.Comparer, EqualityComparer<string>.Default)
-                    ? panelDic : new Dictionary<string, BasePanel>();
-            }
-            panelDic = legacyPanelMirror;
-            if (path != null)
-            {
-                if (panelRecords.TryGetValue(path, out PanelRecord record)) legacyPanelMirror[path] = record.panel;
-                else legacyPanelMirror.Remove(path);
-            }
-            if (legacyPanelMirror.Count == panelRecords.Count) return;
-            legacyPanelMirror.Clear();
-            foreach (var pair in panelRecords) legacyPanelMirror.Add(pair.Key, pair.Value.panel);
-        }
-
         private void DetachRecord(PanelRecord record)
         {
             panelRecords.Remove(record.path);
-            SyncLegacyPanel(record.path);
             record.DetachScope();
             layers.Remove(record);
             UIPanelModality.Release(record, log);
@@ -1335,6 +1273,9 @@ namespace UPandaGF
             if (record == null) return;
             if (record.state == PanelState.Closing || record.state == PanelState.Closed) return;
 
+            int versionBeforeClose = resetVersion;
+            // 面板也可能由 uGUI 的提交事件先行关闭，本帧不再向下一层派发同一输入。
+            if (record == layers.BackTarget()) focusInputFrame = Time.frameCount;
             record.state = PanelState.Closing;
             DetachRecord(record);
 
@@ -1350,7 +1291,9 @@ namespace UPandaGF
             catch (Exception e) { log.LogException(e); }
             finally
             {
-                bool pooled = record.pool && panelPool.TryReturn(record, transform, maxPooledPerPath);
+                // OnClose 可能同步触发 Shutdown 或完整热重置，旧实例不得回到已清空的池。
+                bool pooled = record.pool && !resetting && !destroyed && resetVersion == versionBeforeClose &&
+                              panelPool.TryReturn(record, transform, maxPooledPerPath);
                 try
                 {
                     if (pooled) panel.DisposeOpenEvents();
@@ -1378,8 +1321,12 @@ namespace UPandaGF
 
         private void OnPanelDestroyed(string path, BasePanel panel)
         {
-            if (!panelRecords.TryGetValue(path, out PanelRecord record)) return;
-            if (!ReferenceEquals(record.panel, panel)) return;
+            if (!panelRecords.TryGetValue(path, out PanelRecord record) || !ReferenceEquals(record.panel, panel))
+            {
+                // 外部直接销毁池内对象时没有打开记录，仍要释放实例级订阅。
+                panel.DisposeEventScopes();
+                return;
+            }
             if (record.state == PanelState.Closing || record.state == PanelState.Closed) return;
 
             // 外部销毁也走一次 OnClose，保证业务的关闭逻辑不会因绕开 ClosePanel 而丢失。
@@ -1434,22 +1381,7 @@ namespace UPandaGF
         /// </summary>
         public void ResetForHotUpdate()
         {
-            if (destroyed) return;
-
-            while (toastQueue.Count > 0)
-            {
-                ToastRequest toast = toastQueue.Dequeue();
-                try { toast.complete?.Invoke(null); }
-                catch (Exception e) { log.LogException(e); }
-            }
-
-            List<PendingPanel> requests = new List<PendingPanel>(pendingPanels.Values);
-            for (int i = 0; i < requests.Count; i++)
-                CancelPending(requests[i].path, requests[i]);
-
-            CloseAll();
-            instancesDestroyed += panelPool.Clear(log);
-            registry.Clear();
+            if (!destroyed) ClearPanels();
         }
 
         public void Shutdown()
@@ -1460,57 +1392,37 @@ namespace UPandaGF
             DetachOverlay();
             UnhookSceneLoaded();
             UnhookPipelineChanges();
+            ClearPanels();
+        }
 
-            while (toastQueue.Count > 0)
+        // 关闭回调、取消回调和池内事件清理都可能同步请求新面板。整个清理期间拒绝新请求。
+        private void ClearPanels()
+        {
+            if (resetting) return;
+            resetting = true;
+            resetVersion++;
+            try
             {
-                ToastRequest toast = toastQueue.Dequeue();
-                try { toast.complete?.Invoke(null); }
-                catch (Exception e) { log.LogException(e); }
-            }
+                var pump = toastPump;
+                toastPump = null;
+                pump?.Cancel();
+                while (toastQueue.Count > 0) toastQueue.Dequeue().complete(null);
 
-            List<PendingPanel> requests = new List<PendingPanel>(pendingPanels.Values);
-            pendingPanels.Clear();
-            for (int i = 0; i < requests.Count; i++)
-            {
-                PendingPanel request = requests[i];
-                if (request == null) continue;
-                request.closed = true;
-                try { request.requestCts?.Cancel(); }
-                catch (Exception e) { log.LogException(e); }
-                request.completion.TrySetResult(null);
-                try { request.cancellation.Dispose(); }
-                catch (Exception) { /* 取消登记已失效时无需处理。 */ }
-            }
-
-            List<PanelRecord> records = new List<PanelRecord>(panelRecords.Values);
-            panelRecords.Clear();
-            SyncLegacyPanel();
-            layers.Clear();
-            registry.Clear();
-
-            for (int i = 0; i < records.Count; i++)
-            {
-                PanelRecord record = records[i];
-                if (record == null) continue;
-                record.state = PanelState.Closing;
-                record.DetachScope();
-                UIPanelModality.Release(record, log);
-                BasePanel panel = record.panel;
-                if (panel == null)
+                foreach (var pending in new List<PendingPanel>(pendingPanels.Values))
                 {
-                    record.state = PanelState.Closed;
-                    continue;
+                    CancelPending(pending.path, pending);
+                    pending.cancellation.Dispose();
                 }
-                try { panel.OnClose(); }
-                catch (Exception e) { log.LogException(e); }
-                try { panel.DisposeEventScopes(); }
-                catch (Exception e) { log.LogException(e); }
-                Destroy(panel.gameObject);
-                instancesDestroyed++;
-                record.state = PanelState.Closed;
-            }
 
-            instancesDestroyed += panelPool.Clear(log);
+                // 先摘掉所有记录，回调看不到半清理的层栈，也不会再次关闭同一记录。
+                var records = new List<PanelRecord>(panelRecords.Values);
+                panelRecords.Clear();
+                layers.Clear();
+                for (int i = records.Count - 1; i >= 0; i--) CloseRecord(records[i]);
+                ClearPanelPool();
+                registry.Clear();
+            }
+            finally { resetting = false; }
         }
 
         private void OnDestroy()

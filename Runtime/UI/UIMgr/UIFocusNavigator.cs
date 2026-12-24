@@ -27,6 +27,13 @@ namespace UPandaGF
         private Selectable lastFocused;
         private Coroutine pendingFocus;
 
+        private bool CanReceiveInput()
+        {
+            if (!isActiveAndEnabled) return false;
+            BasePanel panel = GetComponentInParent<BasePanel>(true);
+            return panel == null || panel.CanReceiveFocusInput;
+        }
+
         /// <summary>返回键/取消键被请求；有订阅者时 <see cref="Cancel"/> 返回 true。</summary>
         public event Action BackRequested;
 
@@ -116,6 +123,7 @@ namespace UPandaGF
         /// <summary>按方向移动焦点；从当前项出发，没有当前项时先聚焦默认项。</summary>
         public bool Navigate(Vector2 direction)
         {
+            if (!CanReceiveInput()) return false;
             Selectable from = Current;
             if (from == null)
             {
@@ -149,6 +157,7 @@ namespace UPandaGF
         /// <summary>Tab/肩键切换：在可导航控件之间循环，不要求空间相邻。</summary>
         public bool FocusNext(bool forward = true)
         {
+            if (!CanReceiveInput()) return false;
             List<Selectable> selectables = CollectNavigable();
             if (selectables.Count == 0) return false;
 
@@ -164,7 +173,7 @@ namespace UPandaGF
         {
             if (Mathf.Approximately(direction, 0f)) return false;
             Selectable current = Current;
-            if (current == null) return false;
+            if (!CanReceiveInput() || !IsUsable(current)) return false;
 
             if (current is Slider slider)
             {
@@ -187,7 +196,7 @@ namespace UPandaGF
         public bool Submit()
         {
             Selectable current = Current;
-            if (current == null) return false;
+            if (!CanReceiveInput() || !IsUsable(current)) return false;
 
             if (current is Button button)
             {
@@ -205,6 +214,7 @@ namespace UPandaGF
         /// <summary>返回/取消键；有 BackRequested 订阅者时视为已处理。</summary>
         public bool Cancel()
         {
+            if (!CanReceiveInput()) return false;
             Action handler = BackRequested;
             if (handler == null) return false;
             handler.Invoke();

@@ -84,12 +84,16 @@ namespace UPandaGF.GFEditor
                         EditorGUILayout.LabelField(step.Name, $"{step.Milliseconds} ms  {(step.Completed ? "完成" : "中止")}");
                     foreach (var module in data.Modules)
                         if (!string.IsNullOrEmpty(module.Detail)) EditorGUILayout.LabelField(module.Name, module.Detail);
-                    EditorGUILayout.Space();
-                    EditorGUILayout.LabelField("资源和生命周期", EditorStyles.boldLabel);
-                    var res = data.Resources;
+                }
+                EditorGUILayout.Space();
+                EditorGUILayout.LabelField("资源和生命周期", EditorStyles.boldLabel);
+                var res = data.Resources;
+                EditorGUILayout.LabelField("Resources 全局缓存", $"条目 {res.CachedEntries}   加载中 {res.LoadingEntries}   引用 {res.TotalReferences}   空闲 {res.ZeroReferenceEntries}");
+                if (data.FrameworkState != "StandaloneUI")
+                {
                     var ab = data.AssetBundles;
-                    EditorGUILayout.LabelField("Resources", $"缓存 {res.CachedEntries}   加载 {res.LoadingEntries}   引用 {res.TotalReferences}");
-                    EditorGUILayout.LabelField("AssetBundle", $"加载 {ab.LoadedBundles}   租约 {ab.LeasePins}   旧接口 {ab.LegacyPins}");
+                    EditorGUILayout.LabelField("AssetBundle", $"已加载 {ab.LoadedBundles}   租约 {ab.LeasePins}   旧接口 {ab.LegacyPins}");
+                    EditorGUILayout.LabelField("AB 加载中", $"包 {ab.PendingBundles}   资源 {ab.PendingAssets}   等待回收 {ab.RetiringBundles}");
                     EditorGUILayout.LabelField("场景", $"作用域 {data.SceneScopes}   登记 {data.SceneOwnedCount}   计时器 {data.TimerEntries}");
                 }
                 var ui = data.UI;

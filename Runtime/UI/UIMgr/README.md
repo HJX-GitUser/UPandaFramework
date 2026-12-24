@@ -94,7 +94,7 @@ public sealed class InventoryLauncher : MonoBehaviour, IUIServiceConsumer, IGame
 
 使用 `IUIService` 时，按类型调用 `GetPanel<T>()` 或 `GetPanel(Type)`。需要按层序遍历或在循环中关闭面板时，先用 `GetOpenPanels()` 取得句柄快照。
 
-持有 `UIManager` 的代码可将 `manager.panelDic.TryGetValue(...)` 迁移到 `manager.OpenPanelsByPath.TryGetValue(...)`。键沿用 `UILoadInfo.loadPath`，大小写必须匹配。
+持有 `UIManager` 时可以按路径读取 `OpenPanelsByPath`。键沿用 `UILoadInfo.loadPath`，大小写必须匹配。
 
 ```csharp
 public static InventoryPanel FindInventory(UIManager manager)
@@ -108,7 +108,21 @@ public static InventoryPanel FindInventory(UIManager manager)
 
 按层查询需要在遍历途中关闭面板时，可以使用 `GetOpenPanels()` 的独立列表。高频查询可在调用方保留一个 `List<UIPanelHandle>`，每次调用 `manager.CopyOpenPanelsTo(buffer, E_UI_Layer.Popup)`。该方法会先清空列表，再按层序写入当前句柄。省略层参数可查询全部层。同一代句柄可复用，面板关闭后旧句柄失效，即使池中实例被再次打开也不会恢复。
 
-旧字段 `panelDic` 保留原名称和 `Dictionary<string, BasePanel>` 类型，供旧代码读取。请勿直接增删条目、清空或替换该字段。这些写入会影响旧代码读取的内容，无法控制真实面板或更改新视图。请通过管理器或句柄开关面板。
+### 加载中切换页面
+
+需要在加载中取消页面时，使用 `IUIService.BeginOpen(Type, arg)` 立即取得句柄。收到切页指令时调用一次，后续直接通过句柄读取面板。
+
+```csharp
+private UIPanelHandle current;
+
+public void SwitchTo(IUIService ui, System.Type next, object arg)
+{
+    if (current != null) _ = current.CloseAsync();
+    current = next == null ? null : ui.BeginOpen(next, arg);
+}
+```
+
+请求被拒绝时返回 `null`。加载中 `State` 为 `Loading`，面板打开后通过 `current?.Panel` 读取实例。加载或初始化失败返回 `Failed`，取消、关闭或重置后返回 `Closed`。同路径、同类型和同作用域的并发请求共享一次打开，关闭该代次会结束所有等待。后续重开即使复用同一对象，旧句柄也无法关闭新页面。
 
 ## 管理器内部职责
 
@@ -142,7 +156,7 @@ public static InventoryPanel FindInventory(UIManager manager)
 
 - 同路径并发打开共享一份加载和面板实例，只有首次成功打开执行 `OnOpen`；已打开时再次请求会置顶并调用 `OnRefresh(panelArg)`，不会重复执行 `OnOpen`。同一路径须对应一个面板类型和一个作用域；跨作用域或跨类型请求会记录错误并返回空。
 - 主动关闭或释放所属作用域会先从登记表移除面板，调用 `OnClose` 后按池化配置和剩余容量回收或销毁。取消加载中的请求时，管理器会取消已创建的资源请求令牌，等待者返回空；底层加载的迟到租约仍会归还。面板资源租约由实例销毁时归还，业务无需再手动卸载。外部直接销毁面板时也会清理记录并补调一次 `OnClose`。
-- `Shutdown()` 结束等待并销毁面板；当前实现会先对已打开面板调用 `OnClose()`，再销毁对象，单个面板回调异常会被隔离。
+- `ResetForHotUpdate()` 和 `Shutdown()` 都会取消加载和 Toast 计时、释放模态凭据、关闭面板并清池。清理期间回调发起的新打开请求会被拒绝。热重置完成后可以重新注册并打开面板，关停后管理器不可复用。
 - 默认隐藏的预制体会在绑定控件前被激活，确保 `Awake` 先完成控件缓存。`OnOpen` 内允许自关闭或重新打开；管理器会用记录身份复核，避免把已关闭实例当成功返回。`Awake/OnEnable` 阶段仍建议只做自身初始化，不要发起同路径打开/关闭。
 - 面板的 `Events`/`OpenEvents` 是 [`UIEventScope`](UIEventScope.cs)：实例级控件监听和 `AddCustomEventListener` 使用 `Events`，入池保留，清池或销毁时释放。业务订阅在 `OnOpen` 中登记到 `OpenEvents`，关闭时释放，出池激活前创建新作用域。`OnRefresh` 沿用本次作用域，无需重复绑定。`BasePanel` 的控件缓存现在一次遍历完成，并支持 TMP_InputField、TMP_Dropdown、Scrollbar、ToggleGroup。
 
@@ -200,7 +214,7 @@ list.SetItems(new[]
 
 - [`UIFocusNavigator`](UIFocusNavigator.cs) 管理面板/页签内焦点：`FocusFirst` 默认选中、`Navigate` 方向移动、`NavigateOrAdjust` 在滑块上左右微调、`Submit` 确认、`Cancel` 走 `BackRequested`、`RememberFocus`/`RestoreFocus` 切页恢复；只接管本节点子树，不会抢其它面板的选中项。
 - [`UIFocusInputBinder`](UIFocusInputBinder.cs) 可选组件：把 `IInputService` 的 UI 上下文动作（`NavigateVertical/NavigateHorizontal/Confirm/Cancel`）接到导航器，支持按住方向键重复导航；通用面板按需挂载，内置设置面板会自动挂载。
-- 导航器不直接读输入设备，由面板把 `IInputService` 的动作映射到 `Navigate`/`Submit`/`Cancel`/`Adjust`，旧 Input Manager 与 Input System 都适用。
+- `UIFocusInputBinder` 将 `IInputService` 的动作映射到导航器。托管面板只允许可交互的返回栈顶处理，每帧由一个面板接收，关闭上层时同次按键不会继续传给下层。禁用的控件不能提交或调整。独立菜单可以直接绑定导航器。
 - [`UICanvasScale`](UICanvasScale.cs) 把设计分辨率按缩放系数换算到 `CanvasScaler.referenceResolution`（0.5–2，1 为基准）；`UIManager.SetUiScale`/`IUIService.UiScale` 控制框架 Canvas，也可 `Bind(FloatObservable)` 跟随设置项。它只改参考分辨率，不改 match 模式或像素密度。`UIManager.Configure(IGameServices)` 会自动消费 `accessibility.uiScale`。
 - 与 [`UISafeArea`](UISafeArea.cs) 组合覆盖 0.8–1.3 缩放、刘海屏与 21:9。
 
@@ -230,10 +244,12 @@ if (services.Input.GetButtonDown("Cancel", InputContexts.UI)) navigator.Cancel()
 
 ## 校验与脚本生成
 
-- 菜单 **UPandaGF/UI/校验面板配置** 扫描运行时程序集里的 `BasePanel` 子类：`[UILoadInfo]`、`loadPath` 唯一性与格式、层级/加载方式、Resources 预制体根节点是否为 `RectTransform`、重名交互控件；错误会在 Console 中逐条列出。
+- 菜单 **UPandaGF/UI/校验面板配置** 检查运行时面板的特性、路径、层级与加载方式。Resources 预制体根节点必须是 `RectTransform`，可以留空让管理器添加面板，或只挂一个匹配的 `BasePanel`。校验也会报告丢失的脚本引用与同名同类型交互控件。
+- AssetBundle 路径使用完整清单键，例如 `Assets/UI/Demo.prefab`。启用 AssetBundle 且存在随包清单时，校验器精确核对 `sourcesDic`。没有随包清单时提示跳过映射检查，远程清单由项目自行核对。
 - CI/批处理入口：[`UIPanelValidator.ValidateForCI`](../../../Editor/UIEditor/UIPanelValidator.cs) 或 `Tools/ci/validate-ui-panels.ps1` / `.sh`；EditMode 用例 `PackagePanelsPassValidation` 也会在 CI 中失败。默认跳过测试/示例/Editor 程序集，宿主 `Assembly-CSharp` 的业务面板会纳入。
-- 菜单 **UPandaGF/UI/面板脚本生成器**（或 `GameObject/UPandaGF/UI/生成面板脚本`）生成 `partial BasePanel` 脚本：`[UILoadInfo]`、控件字段、`OnAwake` 控件缓存、`OnOpen`/`OnClose` 模板与可选事件桩。
-- 生成器使用 `TryGetControl` 按 GameObject 名称取控件，不依赖层级路径；TMP 类型（`TMP_InputField`/`TMP_Dropdown`/`TextMeshProUGUI`）已支持，不再残留 `EditorApplication.update` 回调。
+- 通过 **UPandaGF/UI/面板脚本生成器** 或 `GameObject/UPandaGF/UI/生成面板脚本` 选择输出目录。首次创建 `<类名>.cs` 与 `<类名>.Bindings.cs` 两个 partial 文件。业务文件只创建一次，重新生成只更新绑定文件内的 `[UILoadInfo]`、字段、`OnAwake` 缓存和事件监听。保留两份文件的首行标记，标记、类型或命名空间不匹配时生成器会停止写入。
+- 在业务文件的 `OnOpen` 保留 `BindOpenEvents();`。启用自动绑定交互事件后，按节点名处理 `OnButtonClick`、`OnValueChanged` 或 `OnEndEdit`。这些 partial 回调可选，增删控件后不必同步增删函数。业务代码里直接引用过的字段若被删除或改名，仍需调整对应引用。
+- 生成器与运行时按节点名称和组件类型绑定，包含未激活节点并跳过嵌套面板。一个节点可同时绑定 Image 和 Button。重名同类只取首个，包含 TMP 控件。自动缓存找不到控件时会记录错误并跳过对应监听。
 - 生成后按提示把组件挂到预制体根节点（或让 `UIManager` 按 Type 添加），并运行面板校验。旧项目升级见 [MIGRATION-UI.md](../../../Documentation~/MIGRATION-UI.md)。
 
 ## 热更新接入

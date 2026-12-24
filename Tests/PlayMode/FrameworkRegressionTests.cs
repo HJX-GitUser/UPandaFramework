@@ -50,6 +50,25 @@ public class FrameworkRegressionTests
         Assert.IsTrue(task.IsCompleted, "异步请求没有结束");
         if (task.IsFaulted) throw task.Exception;
     }
+    [UnityTest] public IEnumerator StandaloneDiagnosticsTrackLiveResourcesWithoutStartingRoot()
+    {
+        Component<UIManager>();
+        var before = Object.FindObjectOfType<ResourcesLoader>();
+        Assert.AreEqual("StandaloneUI", FrameworkDiagnostics.CaptureRunning().FrameworkState);
+        Assert.AreSame(before, Object.FindObjectOfType<ResourcesLoader>(), "查看总览不能创建单例");
+        var loader = before != null ? before : Component<ResourcesLoader>();
+        int baseline = loader.GetDiagnostics().TotalReferences;
+        var request = new AssetService(loader, null).AcquireAsync<GameObject>("UI/Canvas");
+        yield return Wait(request);
+        using (var lease = request.Result)
+        {
+            Assert.IsNotNull(lease);
+            Assert.AreEqual(baseline + 1, FrameworkDiagnostics.CaptureRunning().Resources.TotalReferences);
+        }
+        Assert.AreEqual(baseline, FrameworkDiagnostics.CaptureRunning().Resources.TotalReferences);
+        Assert.IsNull(Object.FindObjectOfType<UPGameRoot>());
+    }
+
     [UnityTest] public IEnumerator MissingResourceCanBeRequestedAgain()
     {
         var loader = Component<ResourcesLoader>();

@@ -1,12 +1,13 @@
 ﻿/* ==========================================================================================
- * AssetsLoader —— 资源加载门面（Editor 直读 / AssetBundle 两种模式）
+ * AssetsLoader —— 资源加载门面（Editor 直读 / NoAssetBundle / AssetBundle）
  *
  * 【角色】
  *   实现 IAssetsLoader（旧接口，供老代码用）与 ISceneAssetProvider（供新的 SceneService 用）。
  *   职责是把“资源路径”翻译成“某个 AB 包里的某个资源”，并负责清单与主包的初始化。
  *
- * 【两种模式】
+ * 【加载模式】
  *   Editor：直接用 AssetDatabase（EditorSourcesMgr）读工程资源，不需要 AB、不需要清单。
+ *   NoAssetBundle：按 Resources 相对路径读取，场景走 Build Settings。
  *   AssetBundle：读 StreamingAssets/Data/assetData.assetref（清单）→ 初始化 ABLoadMgr（主包 + 依赖）
  *                → 之后每次取资源都通过清单查 bundleName / sourceName / loadPath。
  *
@@ -74,7 +75,7 @@ namespace UPandaGF
         public bool IsInitialized => initialized && (method == AssetLoaddingMethod.Editor
             || method == AssetLoaddingMethod.NoAssetBundle
             || (abLoadMgr != null && abLoadMgr.IsInitialized));
-        /// <summary>当前加载模式（Editor / AssetBundle）。</summary>
+        /// <summary>当前加载模式（Editor / NoAssetBundle / AssetBundle）。</summary>
         private AssetLoaddingMethod method;
         /// <summary>AB 加载管理器（仅 AB 模式有效）。单例，Init 时才拿。</summary>
         private ABLoadMgr abLoadMgr;
@@ -268,106 +269,43 @@ namespace UPandaGF
             return lease;
         }
 
-        /// <summary>旧接口：异步加载单个资源（不涉及“持有权”，由 AB/Resources 的缓存自己管）。资源未登记返回 null。</summary>
+        /// <summary>返回裸对象。需要精确控制生命周期时使用 AcquireAsync。</summary>
         public async Task<T> LoadAsync<T>(string path) where T : UnityEngine.Object
         {
-            T asset = null;
-            switch (method)
-            {
-                case AssetLoaddingMethod.Editor:
-                    asset = editorSourcesMgr.Load<T>(path);
-                    break;
-                case AssetLoaddingMethod.AssetBundle:
-                    AssetRelatedArg arg;
-                    if (!TryGetAssetArg(path, out arg))
-                        break;
-                    asset = await abLoadMgr.LoadResAsync<T>(arg.bundleName, arg.sourceName, sourceRef.GetABLoadPath(arg));
-                    break;
-                case AssetLoaddingMethod.NoAssetBundle:
-                    AssetLease<T> resourcesLease = await ResourcesLoader.Instance.AcquireAsync<T>(path);
-                    asset = resourcesLease != null ? resourcesLease.Asset : null;
-                    resourcesLease?.Dispose();
-                    break;
-            }
-            return asset;
+            return await LoadAsync(path, typeof(T)) as T;
         }
 
-        /// <summary>旧接口：按 Type 加载（适用于泛型不便使用的场合，如反射/编辑器工具）。</summary>
-        public async Task<UnityEngine.Object> LoadAsync(string path, System.Type type)
+        /// <summary>泛型、Type 和回调共用此入口，确保同一加载模式的持有规则一致。</summary>
+        public async Task<UnityEngine.Object> LoadAsync(string path, Type type)
         {
-            UnityEngine.Object asset = null;
             switch (method)
             {
                 case AssetLoaddingMethod.Editor:
-                    asset = editorSourcesMgr.Load(path, type);
-                    break;
+                    return editorSourcesMgr.Load(path, type);
                 case AssetLoaddingMethod.AssetBundle:
                     AssetRelatedArg arg;
-                    if (!TryGetAssetArg(path, out arg))
-                        break;
-                    asset = await abLoadMgr.LoadResAsync(arg.bundleName, arg.sourceName, type, sourceRef.GetABLoadPath(arg));
-                    break;
+                    if (!TryGetAssetArg(path, out arg)) return null;
+                    return await abLoadMgr.LoadResAsync(arg.bundleName, arg.sourceName, type, sourceRef.GetABLoadPath(arg));
                 case AssetLoaddingMethod.NoAssetBundle:
-                    asset = await LoadResourcesObjectAsync(path, type);
-                    break;
+                    return await ResourcesLoader.Instance.LoadRawAsync(path, type);
+                default:
+                    throw new InvalidOperationException("未知资源加载模式：" + method);
             }
-            return asset;
         }
 
-        /// <summary>旧接口（回调式）：加载完成后回调；失败/未登记时回调 null（保证回调一定会被调一次）。</summary>
         public void LoadAsync<T>(string path, UnityAction<T> callback) where T : UnityEngine.Object
-        {
-            switch (method)
-            {
-                case AssetLoaddingMethod.Editor:
-                    callback?.Invoke(editorSourcesMgr.Load<T>(path));
-                    break;
-                case AssetLoaddingMethod.AssetBundle:
-                    AssetRelatedArg arg;
-                    if (!TryGetAssetArg(path, out arg))
-                    {
-                        callback?.Invoke(null);
-                        return;
-                    }
-                    abLoadMgr.LoadResAsync(arg.bundleName, arg.sourceName, sourceRef.GetABLoadPath(arg), callback);
-                    break;
-                case AssetLoaddingMethod.NoAssetBundle:
-                    ResourcesLoader.Instance.LoadAsync<T>(path, asset =>
-                    {
-                        try { callback?.Invoke(asset); }
-                        finally { ResourcesLoader.Instance.UnLoadAsset<T>(path); }
-                    });
-                    break;
-            }
-        }
+        { _ = DeliverAsync(LoadAsync<T>(path), callback); }
 
-        /// <summary>旧接口（回调式，带 Type）：同上。</summary>
-        public void LoadAsync(string path, System.Type type, UnityAction<UnityEngine.Object> callback)
-        {
-            switch (method)
-            {
-                case AssetLoaddingMethod.Editor:
-                    callback?.Invoke(editorSourcesMgr.Load(path, type));
-                    break;
-                case AssetLoaddingMethod.AssetBundle:
-                    AssetRelatedArg arg;
-                    if (!TryGetAssetArg(path, out arg))
-                    {
-                        callback?.Invoke(null);
-                        return;
-                    }
-                    abLoadMgr.LoadResAsync(arg.bundleName, arg.sourceName, type, sourceRef.GetABLoadPath(arg), callback);
-                    break;
-                case AssetLoaddingMethod.NoAssetBundle:
-                    ResourcesLoader.Instance.LoadAsync(path, type, asset =>
-                    {
-                        try { callback?.Invoke(asset); }
-                        finally { ResourcesLoader.Instance.UnLoadAsset(path, type); }
-                    });
-                    break;
-            }
-        }
+        public void LoadAsync(string path, Type type, UnityAction<UnityEngine.Object> callback)
+        { _ = DeliverAsync(LoadAsync(path, type), callback); }
 
+        private static async Task DeliverAsync<T>(Task<T> task, UnityAction<T> callback) where T : class
+        {
+            T result = null;
+            try { result = await task; }
+            catch (Exception e) { Debug.LogException(e); }
+            ResourcesLoader.InvokeCallbacks(callback, result);
+        }
 
         /// <summary>旧接口：加载场景（Single 模式），等同于下面重载的默认参数形式。</summary>
         public void LoadSceneAsync(string path, UnityAction assetLoadComplete = null, UnityAction sceneLoadComplete = null)
@@ -423,92 +361,66 @@ namespace UPandaGF
             catch (System.Exception e) { Debug.LogException(e); }
         }
 
-        /// <summary>
-        /// 旧接口（回调式）：加载热更程序集（HybridCLR 的 dll 以 TextAsset 形式打进 AB）。
-        /// <para>Player：走 AB 读出 dll 字节 → Assembly.Load；Editor：不加载，直接从已加载程序集里按名字找。</para>
-        /// <para>失败/路径为空都会回调 null（不会不回调）。</para>
-        /// </summary>
+        /// <summary>回调和 Task 共用同一条读取流程，失败时回调 null。</summary>
         public void LoadAssemblyAsync(string path, UnityAction<Assembly> callback)
+        { _ = DeliverAsync(LoadAssemblyAsync(path), callback); }
+
+        /// <summary>Editor 查找已加载的同名程序集，Player 在资源租约有效期内读取 DLL。</summary>
+        public Task<Assembly> LoadAssemblyAsync(string path)
         {
-            Assembly hotUpdateAss = null;
             if (string.IsNullOrEmpty(path))
             {
                 PLogger.LogError("程序集路径为空");
-                callback?.Invoke(null);
-                return;
+                return Task.FromResult<Assembly>(null);
             }
-#if !UNITY_EDITOR
-            LoadAsync<TextAsset>(path, (dllAsset) =>
-            {
-                if (dllAsset == null)
-                {
-                    PLogger.LogError("程序集文件加载失败：" + path);
-                    callback?.Invoke(null);
-                    return;
-                }
-                try
-                {
-                    hotUpdateAss = Assembly.Load(dllAsset.bytes);
-                }
-                catch (System.Exception e)
-                {
-                    PLogger.LogError($"加载程序集 {path} 失败：{e}");
-                }
-                callback?.Invoke(hotUpdateAss);
-            });
+#if UNITY_EDITOR
+            return Task.FromResult(FindLoadedAssembly(path));
 #else
-            // Editor下无需加载，直接查找获得HotUpdate程序集
-            string AssemblyName = Path.GetFileName(path).Split('.')[0];
-            try
-            {
-                hotUpdateAss = System.AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetName().Name == AssemblyName);
-            }
-            catch (System.Exception e)
-            {
-                PLogger.LogError($"{AssemblyName}\n{e}");
-            }
-            callback?.Invoke(hotUpdateAss);
+            return LoadPlayerAssemblyAsync(path);
 #endif
         }
 
-        /// <summary>旧接口（Task 式）：同 <see cref="LoadAssemblyAsync(string, UnityAction{Assembly})"/>，失败返回 null。</summary>
-        public async Task<Assembly> LoadAssemblyAsync(string path)
+#if UNITY_EDITOR
+        private static Assembly FindLoadedAssembly(string path)
         {
-            Assembly hotUpdateAss = null;
-            if (string.IsNullOrEmpty(path))
-            {
-                PLogger.LogError("程序集路径为空");
-                return null;
-            }
-#if !UNITY_EDITOR
-            TextAsset dllAsset = await LoadAsync<TextAsset>(path);
-            if (dllAsset == null)
-            {
-                PLogger.LogError("程序集文件加载失败：" + path);
-                return null;
-            }
             try
             {
-                hotUpdateAss = Assembly.Load(dllAsset.bytes);
+                // UPandaGF.Assets.dll.bytes 对应 UPandaGF.Assets，只剥离已知的文件后缀。
+                string name = Path.GetFileName(path.Replace('\\', '/'));
+                if (name.EndsWith(".bytes", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
+                if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
+                var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
+                if (assembly == null) PLogger.LogError($"Editor 未找到已加载的程序集 {name}，资源路径 {path}");
+                return assembly;
             }
-            catch (System.Exception e)
+            catch (Exception e)
+            {
+                PLogger.LogError($"查找程序集 {path} 失败：{e}");
+                return null;
+            }
+        }
+#else
+        private async Task<Assembly> LoadPlayerAssemblyAsync(string path)
+        {
+            try
+            {
+                using (var lease = await AcquireAsync<TextAsset>(path))
+                {
+                    if (lease == null || lease.Asset == null)
+                    {
+                        PLogger.LogError("程序集文件加载失败：" + path);
+                        return null;
+                    }
+                    return Assembly.Load(lease.Asset.bytes);
+                }
+            }
+            catch (Exception e)
             {
                 PLogger.LogError($"加载程序集 {path} 失败：{e}");
+                return null;
             }
-#else
-            // Editor下无需加载，直接查找获得HotUpdate程序集
-            string AssemblyName = Path.GetFileName(path).Split('.')[0];
-            try
-            {
-                hotUpdateAss = System.AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetName().Name == AssemblyName);
-            }
-            catch (System.Exception e)
-            {
-                PLogger.LogError($"{AssemblyName}\n{e}");
-            }
-#endif
-            return hotUpdateAss;
         }
+#endif
 
         /// <summary>旧接口：卸载指定 AB。假模式（Editor）下总是返回 true。</summary>
         public bool UnLoadAB(string abName)
@@ -552,17 +464,6 @@ namespace UPandaGF
             {
                 if (abLoadMgr != null) abLoadMgr.ClearAB();
             }
-        }
-
-        private static Task<UnityEngine.Object> LoadResourcesObjectAsync(string path, System.Type type)
-        {
-            var completion = new TaskCompletionSource<UnityEngine.Object>();
-            ResourcesLoader.Instance.LoadAsync(path, type, asset =>
-            {
-                completion.TrySetResult(asset);
-                ResourcesLoader.Instance.UnLoadAsset(path, type);
-            });
-            return completion.Task;
         }
 
         /// <summary>

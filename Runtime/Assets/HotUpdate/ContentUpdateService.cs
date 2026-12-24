@@ -36,6 +36,10 @@ namespace UPandaGF
             finally { hotUpdateLifetime.Dispose(); }
         }
         private void ThrowIfDestroyed() => hotUpdateLifetime.Token.ThrowIfCancellationRequested();
+        // Android 安装包与 WebGL 站点都交给 StreamingAssetsLoader，不能按桌面文件目录探测。
+        private static string LocalStreamingPath => Application.platform == RuntimePlatform.Android
+            || Application.platform == RuntimePlatform.WebGLPlayer || AssetLocation.IsUrl(Application.streamingAssetsPath)
+                ? null : Application.streamingAssetsPath;
         private async Task<ABSourcesRelated> UpdateAssets()
         {
             var totalClock = System.Diagnostics.Stopwatch.StartNew();
@@ -68,7 +72,7 @@ namespace UPandaGF
                 store.Statistics.manifestDownloadMilliseconds = downloadClock.ElapsedMilliseconds;
                 if (!manifestReady) return await LoadLocalSourceRef(store, aes);
                 ThrowIfDestroyed();
-                var plan = await store.PrepareAsync(aes, bundled);
+                var plan = await store.PrepareAsync(aes, bundled, LocalStreamingPath);
                 ThrowIfDestroyed();
                 var downloads = plan.Downloads.Select(item => new DownloadItem {
                     url = CombineUrl(remoteUrl, relativeRoot, item.Name), savePath = item.StagedPath, fileName = item.Name,
@@ -106,8 +110,8 @@ namespace UPandaGF
         {
             try
             {
-                if (Application.platform != RuntimePlatform.Android && Application.platform != RuntimePlatform.WebGLPlayer
-                    && !File.Exists(Path.Combine(Application.streamingAssetsPath, "Data", AssetDataNames.assetData))) return null;
+                string local = LocalStreamingPath;
+                if (local != null && !File.Exists(Path.Combine(local, "Data", AssetDataNames.assetData))) return null;
                 var bytes = await StreamingAssetsLoader.LoadBinaryDataAsync("/Data/" + AssetDataNames.assetData);
                 return bytes == null ? null : await HotUpdateStorage.DecodeManifestAsync(bytes, aes);
             }

@@ -27,7 +27,7 @@ var pool = services.CreatePool(scope);
 
 将示例路径替换成实际资源并判空。`AcquireInScopeAsync` 把加载取消及持有登记绑定到作用域，`CreatePool` 在作用域释放时销毁池和借出实例。自行管理资源时，`Assets.AcquireAsync<T>` 返回的租约需要由调用方释放。取消等待后，`AssetService` 会观察底层任务，并归还迟到的租约。 [资源服务](../../Assets/AssetService.cs) · [作用域扩展](../../Composition/GameServices.cs)
 
-`UnloadAsync` 在开始原生卸载前取消现有作用域。原生卸载失败时，场景可能保留已经取消的作用域。尤其应避免尝试卸载 Unity 当前唯一的已加载场景。 [卸载实现](SceneService.cs)
+在 `Loading(0)` 回调里取消或关闭服务，会跳过原生加载并归还准备好的场景资源。`UnloadAsync` 在 Unity 受理卸载后才取消作用域，卸载完成后归还租约。Unity 拒绝卸载时，原作用域仍能登记资源，也可以重试。自定义 `ISceneBackend` 仅在受理时调用一次 `accepted`，拒绝时直接抛出异常。 [卸载实现](SceneService.cs)
 
 ## 输入、暂停和计时
 

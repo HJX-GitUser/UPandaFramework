@@ -25,14 +25,14 @@
 | `ResourcesLoader.Instance.Load<T>(path)` / `LoadAsync` | 直接加载 Resources |
 | `root.GetAssetsLoader().LoadAsync<T>(path)` | 旧接口按应用级 `method` 分支；AB 模式下只走 AB，不能用于 Resources |
 
-AB 模式启动仍要求清单和主包可用；Resources 只是并行可用，不是 AB 失败时的兜底。反过来，`method = NoAssetBundle` 时不会初始化 AB，因此 `AssetLoadMethod.AssetBundle` 请求也不可用。
+AB 模式启动仍要求清单和主包可用，AB 失败时不会自动转到 Resources。`AssetLoadMethod.AssetBundle` 委托 `AssetsLoader` 按应用配置分流。在 `method = NoAssetBundle` 下，它使用 Resources 相对路径，不会初始化 AB。
 
 ## 入口与路径
 
 | 入口 | 路径 | 生命周期 |
 | --- | --- | --- |
 | `IAssetService.AcquireAsync<T>`，`Resources` | 相对任意 `Resources` 目录，不写扩展名，例如 `UI/InventoryIcon` | 释放 `AssetLease<T>` 或交给作用域 |
-| `IAssetService.AcquireAsync<T>`，`AssetBundle` | 清单中的项目资源路径，例如 `Assets/UI/InventoryIcon.png` | Editor 直读模式走 AssetDatabase，AB 模式持有包及依赖 |
+| `IAssetService.AcquireAsync<T>`，`AssetBundle` | Editor 与 AB 使用项目资源路径，例如 `Assets/UI/InventoryIcon.png`。NoAssetBundle 使用 Resources 相对路径 | Editor 走 AssetDatabase，AB 持有包及依赖，NoAssetBundle 持有 Resources 引用 |
 | `StreamingAssetsLoader.LoadTextFileAsync` / `LoadBinaryDataAsync` | 相对 `StreamingAssets`，例如 `Data/GameRootConfig.json` | 直接返回字符串或字节数组 |
 | `ISceneService.LoadAsync` | 优先使用完整场景路径 | SceneService 将场景包租约交给场景作用域 |
 

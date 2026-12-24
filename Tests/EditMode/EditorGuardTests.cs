@@ -76,7 +76,7 @@ namespace UPandaGF.Tests.EditMode
         }
 
         [Test]
-        public void ValidateAssetBundleOutputSkipsEditorModeAndRemoteMainBundle()
+        public void ValidateAssetBundleOutputSkipsEditorModeAndRemoteOnlyUpdates()
         {
             var editor = new UPGameRootConfig { method = AssetLoaddingMethod.Editor };
             Assert.DoesNotThrow(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(editor));
@@ -85,10 +85,15 @@ namespace UPandaGF.Tests.EditMode
             var remote = new UPGameRootConfig
             {
                 method = AssetLoaddingMethod.AssetBundle,
+                enableAssetUpdate = true,
                 LoadAssetPath = "P1Missing_" + Guid.NewGuid().ToString("N") + "/",
                 AssetAESConfig = new AssetBundleClassificationWindowConfig { mainBundleLoadPath = ABLoadPath.RemotePath }
             };
-            Assert.DoesNotThrow(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(remote));
+            string empty = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Assert.DoesNotThrow(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(remote, empty));
+            remote.enableAssetUpdate = false;
+            var error = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(remote, empty));
+            StringAssert.Contains(AssetDataNames.assetData, error.Message);
         }
 
         [Test]
@@ -99,30 +104,73 @@ namespace UPandaGF.Tests.EditMode
                 method = AssetLoaddingMethod.AssetBundle,
                 LoadAssetPath = "P1Missing_" + Guid.NewGuid().ToString("N") + "/"
             };
-            var error = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config));
-            StringAssert.Contains("不存在", error.Message);
+            WithBundleRoot(root =>
+            {
+                WriteManifest(root, ABLoadPath.StreamingAssetsPath);
+                var error = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                StringAssert.Contains("main", error.Message);
+            });
         }
 
         [Test]
         public void ValidateAssetBundleOutputRejectsDirectoryWithoutManifest()
         {
-            string relative = "P1EmptyBundle_" + Guid.NewGuid().ToString("N");
-            string directory = Path.Combine(Application.streamingAssetsPath, relative);
-            Directory.CreateDirectory(directory);
-            try
+            WithBundleRoot(root =>
             {
-                var config = new UPGameRootConfig
-                {
-                    method = AssetLoaddingMethod.AssetBundle,
-                    LoadAssetPath = relative + "/"
-                };
-                var error = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config));
-                StringAssert.Contains(".manifest", error.Message);
-            }
-            finally
+                var config = new UPGameRootConfig { method = AssetLoaddingMethod.AssetBundle, LoadAssetPath = "Bundles/" };
+                string directory = Directory.CreateDirectory(Path.Combine(root, "Bundles")).FullName;
+                // 空目录和旧平台的 .manifest 都不能代替运行时读取的清单。
+                Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                File.WriteAllText(Path.Combine(directory, "obsolete.manifest"), "old");
+                var missing = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                StringAssert.Contains(AssetDataNames.assetData, missing.Message);
+                File.WriteAllText(Path.Combine(root, "Data", AssetDataNames.assetData), "broken");
+                var corrupt = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                StringAssert.Contains(AssetDataNames.assetData, corrupt.Message);
+            });
+        }
+
+        [TestCase(ABLoadPath.StreamingAssetsPath)]
+        [TestCase(ABLoadPath.RemotePath)]
+        public void ValidateAssetBundleOutputUsesActualSourcesAndLengths(ABLoadPath mainSource)
+        {
+            WithBundleRoot(root =>
             {
-                if (Directory.Exists(directory)) Directory.Delete(directory, true);
-            }
+                var config = new UPGameRootConfig { method = AssetLoaddingMethod.AssetBundle, LoadAssetPath = "Bundles/" };
+                config.AssetAESConfig.mainBundleLoadPath = mainSource;
+                WriteManifest(root, mainSource);
+                string directory = Directory.CreateDirectory(Path.Combine(root, "Bundles", "ui")).FullName;
+                if (mainSource == ABLoadPath.StreamingAssetsPath)
+                    File.WriteAllBytes(Path.Combine(root, "Bundles", "main"), new byte[] { 1 });
+                string panel = Path.Combine(directory, "panel");
+                var missing = Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                StringAssert.Contains("panel", missing.Message);
+                File.WriteAllBytes(panel, new byte[] { 1 });
+                Assert.Throws<InvalidOperationException>(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+                File.WriteAllBytes(panel, new byte[] { 1, 2 });
+                Assert.DoesNotThrow(() => FrameworkBuildPipeline.ValidateAssetBundleOutput(config, root));
+            });
+        }
+
+        private static void WriteManifest(string root, ABLoadPath mainSource)
+        {
+            var manifest = new ABSourcesRelated
+            {
+                mainBundleInfo = new AssetBundleLoadInfo { bundleName = "main", loadPath = mainSource, size = 1 }
+            };
+            manifest.bundleInfo.Add("ui/panel", new AssetBundleLoadInfo { bundleName = "ui/panel", size = 2 });
+            manifest.bundleInfo.Add("audio", new AssetBundleLoadInfo { bundleName = "audio", loadPath = ABLoadPath.RemotePath });
+            manifest.sourcesDic.Add("Assets/UI/Panel.prefab", new AssetRelatedArg("ui/panel", "Panel"));
+            File.WriteAllBytes(Path.Combine(root, "Data", AssetDataNames.assetData), AssetReferenceSerializer.Encode(manifest));
+        }
+
+        private static void WithBundleRoot(Action<string> check)
+        {
+            // 使用独立目录，避免读取或覆盖项目自己的清单。
+            string root = Path.Combine(Path.GetTempPath(), "upanda-ab-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "Data"));
+            try { check(root); }
+            finally { Directory.Delete(root, true); }
         }
     }
 }

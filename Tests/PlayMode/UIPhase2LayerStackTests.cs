@@ -35,8 +35,9 @@ namespace UPandaGF.Tests
         modal = true, pauseGame = true)]
     public class Phase2PopupPanel : BasePanel
     {
+        public Action WhenClosed;
         public override void OnOpen(object panelArg = null) { }
-        public override void OnClose() { }
+        public override void OnClose() { WhenClosed?.Invoke(); }
     }
 
     [UILoadInfo(E_UI_Layer.Popup, AssetLoadMethod.Resources, "UI/Phase2Blocking",
@@ -64,6 +65,9 @@ namespace UPandaGF.Tests
     [UILoadInfo(E_UI_Layer.Main, AssetLoadMethod.Resources, "UI/Phase3Pooled", pool = true)]
     public class Phase3PooledPanel : BasePanel
     {
+        public Action WhenClosed;
+        public override void OnRefresh(object panelArg = null) => (panelArg as Action)?.Invoke();
+        public bool HasButton(string name) => TryGetControl(name, out UnityEngine.UI.Button _);
         public int Opened;
         public int Closed;
         public readonly UnityEngine.UI.Button.ButtonClickedEvent Click = new UnityEngine.UI.Button.ButtonClickedEvent();
@@ -75,7 +79,7 @@ namespace UPandaGF.Tests
             Opened++;
             OpenEvents.Listen(Click, () => OpenHits++);
         }
-        public override void OnClose() { Closed++; }
+        public override void OnClose() { Closed++; WhenClosed?.Invoke(); WhenClosed = null; }
     }
 
     /// <summary>
@@ -97,6 +101,7 @@ namespace UPandaGF.Tests
 
         private sealed class DeferredAssets : IAssetService
         {
+            public bool CompleteInline;
             public readonly Queue<TaskCompletionSource<UnityEngine.Object>> Requests =
                 new Queue<TaskCompletionSource<UnityEngine.Object>>();
             public int Released;
@@ -111,7 +116,8 @@ namespace UPandaGF.Tests
                 CancellationToken token = default) where T : UnityEngine.Object
             {
                 TaskCompletionSource<UnityEngine.Object> request =
-                    new TaskCompletionSource<UnityEngine.Object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    new TaskCompletionSource<UnityEngine.Object>(CompleteInline
+                        ? TaskCreationOptions.None : TaskCreationOptions.RunContinuationsAsynchronously);
                 Requests.Enqueue(request);
                 return Await<T>(request.Task);
             }
@@ -137,10 +143,11 @@ namespace UPandaGF.Tests
         private sealed class FakeInput : IInputService
         {
             public int Contexts;
+            public bool Cancel;
             public event Action BindingsChanged;
             public float GetAxis(string action, string context = InputContexts.Gameplay) { return 0f; }
             public bool GetButton(string action, string context = InputContexts.Gameplay) { return false; }
-            public bool GetButtonDown(string action, string context = InputContexts.Gameplay) { return false; }
+            public bool GetButtonDown(string action, string context = InputContexts.Gameplay) => Cancel && action == "Cancel";
             public bool GetButtonUp(string action, string context = InputContexts.Gameplay) { return false; }
             public void Bind(InputBinding binding) { BindingsChanged?.Invoke(); }
             public bool Unbind(string action, string context = InputContexts.Gameplay) { return false; }
@@ -614,38 +621,30 @@ namespace UPandaGF.Tests
         }
 
         [UnityTest]
-        public IEnumerator ClearingLegacyPanelFieldCannotInterruptModalClose()
+        public IEnumerator ClearingPanelSnapshotCannotInterruptModalClose()
         {
             var popup = ui.OpenAsync<Phase2PopupPanel>();
             assets.Next().SetResult(prefab);
             yield return Wait(popup);
-            Assert.AreSame(popup.Result.Panel, ui.panelDic["UI/Phase2Popup"]);
+            Assert.AreSame(popup.Result.Panel, ui.OpenPanelsByPath["UI/Phase2Popup"]);
             Assert.AreEqual(1, pause.Holds);
             Assert.AreEqual(1, input.Contexts);
 
-            var original = ui.panelDic;
-            try
-            {
-                ui.panelDic = null;
-                ui.ClosePanel(typeof(Phase2PopupPanel));
-                Assert.AreEqual(UIPanelState.Closed, popup.Result.State);
-                Assert.AreEqual(0, pause.Holds);
-                Assert.AreEqual(0, input.Contexts);
-                Assert.AreEqual(0, ui.GetOpenPanels().Count);
-                Assert.AreSame(original, ui.panelDic);
-                Assert.AreEqual(0, ui.panelDic.Count);
-            }
-            finally
-            {
-                if (ui.panelDic == null) ui.panelDic = original;
-            }
+            var snapshot = new List<UIPanelHandle>();
+            ui.CopyOpenPanelsTo(snapshot);
+            snapshot.Clear();
+            ui.ClosePanel(typeof(Phase2PopupPanel));
+            Assert.AreEqual(UIPanelState.Closed, popup.Result.State);
+            Assert.AreEqual(0, pause.Holds);
+            Assert.AreEqual(0, input.Contexts);
+            Assert.AreEqual(0, ui.GetOpenPanels().Count);
+            Assert.AreEqual(0, ui.OpenPanelsByPath.Count);
         }
 
         [UnityTest]
-        public IEnumerator OpenPanelsByPathTracksLifecycleAndIgnoresLegacyWrites()
+        public IEnumerator OpenPanelsByPathTracksLifecycleAndIgnoresSnapshotWrites()
         {
             const string path = "UI/Phase2Main";
-            var legacy = ui.panelDic;
             IReadOnlyDictionary<string, BasePanel> view = ui.OpenPanelsByPath;
             Assert.IsFalse(view is IDictionary<string, BasePanel>);
             Assert.IsFalse(view is IDictionary);
@@ -655,12 +654,13 @@ namespace UPandaGF.Tests
             assets.Next().SetResult(prefab);
             yield return Wait(open);
             var panel = open.Result.Panel;
-            Assert.AreSame(panel, legacy[path]);
             Assert.AreSame(panel, view[path]);
             Assert.AreSame(view, ui.OpenPanelsByPath);
 
-            legacy.Clear();
-            legacy["UI/Fake"] = panel;
+            var snapshot = new Dictionary<string, BasePanel>();
+            foreach (var pair in view) snapshot.Add(pair.Key, pair.Value);
+            snapshot.Clear();
+            snapshot["UI/Fake"] = panel;
             Assert.AreEqual(1, view.Count);
             Assert.IsFalse(view.ContainsKey("UI/Fake"));
             Assert.IsTrue(view.TryGetValue(path, out var found));
@@ -670,7 +670,6 @@ namespace UPandaGF.Tests
             CollectionAssert.AreEqual(new BasePanel[] { panel }, view.Values);
             CollectionAssert.AreEqual(new[] { new KeyValuePair<string, BasePanel>(path, panel) }, view);
 
-            ui.panelDic = new Dictionary<string, BasePanel>();
             ui.ClosePanel(typeof(Phase2MainPanel));
             Assert.AreEqual(0, view.Count);
             Assert.IsFalse(view.TryGetValue(path, out var missing));
@@ -734,6 +733,12 @@ namespace UPandaGF.Tests
             Assert.IsFalse(toast.Result.IsOpen);
             Assert.IsNull(ui.GetPanel(typeof(Phase2ToastPanel)));
             Assert.AreEqual(0, ui.GetOpenPanels().Count);
+
+            var next = ui.ShowToastAsync<Phase2ToastPanel>(null, 5f);
+            Assert.AreEqual(1, assets.Requests.Count, "重置后的 Toast 不应等待上一代的十秒计时");
+            assets.Next().SetResult(prefab);
+            yield return Wait(next);
+            Assert.IsTrue(next.Result.IsOpen);
         }
 
         [UnityTest]
@@ -793,6 +798,150 @@ namespace UPandaGF.Tests
             yield return null;
             Assert.AreEqual(0, ui.DiagnosticPooledPanelCount);
             Assert.AreEqual(1, assets.Released);
+        }
+
+        [UnityTest]
+        public IEnumerator OldWaitersCannotReceiveReusedPanelAndRefreshCannotReturnReplacement()
+        {
+            // 加载在主线程内完成，让关开操作落在 OnOpen 与异步等待者恢复之间。
+            assets.CompleteInline = true;
+            var first = ui.OpenAsync<Phase3PooledPanel>();
+            var shared = ui.OpenAsync(typeof(Phase3PooledPanel));
+            var immediate = ui.BeginOpen(typeof(Phase3PooledPanel));
+            Assert.AreEqual(UIPanelState.Loading, immediate.State);
+            assets.Next().SetResult(prefab);
+            var instance = immediate.Panel;
+            Assert.IsNotNull(instance);
+            Assert.IsTrue(immediate.CloseAsync().Result);
+            var second = ui.BeginOpen(typeof(Phase3PooledPanel));
+            Assert.AreSame(instance, second.Panel);
+            yield return Wait(first);
+            yield return Wait(shared);
+            Assert.IsNull(first.Result);
+            Assert.IsNull(shared.Result);
+            Assert.IsFalse(immediate.CloseAsync().Result);
+            Assert.IsTrue(second.IsOpen);
+
+            UIPanelHandle replacement = null;
+            var refresh = ui.OpenAsync<Phase3PooledPanel>((Action)(() =>
+            {
+                ui.ClosePanel<Phase3PooledPanel>();
+                replacement = ui.BeginOpen(typeof(Phase3PooledPanel));
+            }));
+            yield return Wait(refresh);
+            Assert.IsNull(refresh.Result);
+            Assert.AreSame(instance, replacement.Panel);
+            Assert.IsFalse(second.CloseAsync().Result);
+        }
+
+        [UnityTest]
+        public IEnumerator LoadingHandleCancelsOnlyItsOwnGenerationAndReportsFailure()
+        {
+            var first = ui.BeginOpen(typeof(Phase2MainPanel));
+            var request = assets.Next();
+            var shared = ui.OpenAsync<Phase2MainPanel>();
+            Assert.IsTrue(first.CloseAsync().Result);
+            Assert.AreEqual(UIPanelState.Closed, first.State);
+            var next = ui.BeginOpen(typeof(Phase2MainPanel));
+            Assert.IsFalse(first.CloseAsync().Result);
+            request.SetResult(prefab);
+            assets.Next().SetResult(null);
+            yield return Wait(shared);
+            yield return WaitUntilSettled(next);
+            Assert.IsNull(shared.Result);
+            Assert.AreEqual(UIPanelState.Failed, next.State);
+            Assert.AreEqual(1, assets.Released);
+            Assert.AreEqual(0, ui.DiagnosticPendingPanelCount);
+        }
+
+        private static IEnumerator WaitUntilSettled(UIPanelHandle handle)
+        {
+            float deadline = Time.realtimeSinceStartup + 5f;
+            while (handle.State == UIPanelState.Loading && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.AreNotEqual(UIPanelState.Loading, handle.State);
+        }
+
+        [UnityTest]
+        public IEnumerator ResetRejectsReentrantOpenAndShutdownInsideCloseCannotRepool()
+        {
+            var popup = ui.OpenAsync<Phase2PopupPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(popup);
+            Task<UIPanelHandle<Phase2MainPanel>> reentrant = null;
+            popup.Result.Panel.WhenClosed = () => reentrant = ui.OpenAsync<Phase2MainPanel>();
+            ui.ResetForHotUpdate();
+            Assert.AreEqual(0, assets.Requests.Count);
+            yield return Wait(reentrant);
+            Assert.IsNull(reentrant.Result);
+            Assert.AreEqual(0, pause.Holds);
+            Assert.AreEqual(0, input.Contexts);
+
+            var pooled = ui.OpenAsync<Phase3PooledPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(pooled);
+            pooled.Result.Panel.WhenClosed = ui.Shutdown;
+            ui.ClosePanel<Phase3PooledPanel>();
+            Assert.AreEqual(0, ui.DiagnosticPendingPanelCount);
+            Assert.AreEqual(0, ui.DiagnosticOpenPanelCount);
+            Assert.AreEqual(0, ui.DiagnosticPooledPanelCount);
+            yield return null;
+            Assert.AreEqual(2, assets.Released);
+        }
+
+        [UnityTest]
+        public IEnumerator MissingSettingsDependencyFailsWithoutBlockingTheStack()
+        {
+            var request = ui.BeginOpen(typeof(SettingsPanel));
+            assets.Next().SetResult(prefab);
+            yield return WaitUntilSettled(request);
+            Assert.AreEqual(UIPanelState.Failed, request.State);
+            Assert.AreEqual(0, ui.DiagnosticOpenPanelCount);
+            Assert.AreEqual(0, pause.Holds);
+            Assert.AreEqual(0, input.Contexts);
+            Assert.IsTrue(log.Errors.Exists(message => message.Contains("IGameServices.Settings")));
+        }
+
+        [UnityTest]
+        public IEnumerator ModalCancelCannotReachLowerBinderEvenAfterSynchronousClose()
+        {
+            var main = ui.OpenAsync<Phase2MainPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(main);
+            var popup = ui.OpenAsync<Phase2PopupPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(popup);
+            var lower = main.Result.Panel.gameObject;
+            var upper = popup.Result.Panel.gameObject;
+            int lowerHits = 0;
+            var navigator = lower.AddComponent<UIFocusNavigator>();
+            navigator.BackRequested += () => lowerHits++;
+            lower.AddComponent<UIFocusInputBinder>().Configure(main.Result.Panel.Services);
+            upper.AddComponent<UIFocusNavigator>().BackRequested += () => ui.ClosePanel<Phase2PopupPanel>();
+            upper.AddComponent<UIFocusInputBinder>().Configure(popup.Result.Panel.Services);
+            input.Cancel = true;
+            lower.SendMessage("Update");
+            upper.SendMessage("Update");
+            lower.SendMessage("Update");
+            input.Cancel = false;
+            Assert.IsFalse(popup.Result.IsOpen);
+            Assert.AreEqual(0, lowerHits);
+            yield return null;
+            input.Cancel = true;
+            lower.SendMessage("Update");
+            input.Cancel = false;
+            Assert.AreEqual(1, lowerHits);
+        }
+
+        [UnityTest]
+        public IEnumerator DefaultNamedNodeCanBindBothImageAndButton()
+        {
+            var node = new GameObject("Image", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+            node.transform.SetParent(prefab.transform, false);
+            var open = ui.OpenAsync<Phase3PooledPanel>();
+            assets.Next().SetResult(prefab);
+            yield return Wait(open);
+            Assert.IsTrue(open.Result.Panel.HasButton("Image"));
         }
 
         [UnityTest]

@@ -35,6 +35,10 @@ namespace UPandaGF
             if (ui != null)
             {
                 snapshot.FrameworkState = "StandaloneUI";
+                // 独立入口与主工程共用 ResourcesLoader。只采集已激活的全局加载器，
+                // 避免调试窗口为自定义 IAssetService 凭空创建单例。
+                var loader = UnityEngine.Object.FindObjectOfType<ResourcesLoader>();
+                if (loader != null) snapshot.Resources = loader.GetDiagnostics();
                 CaptureUI(snapshot, ui);
             }
             return snapshot;

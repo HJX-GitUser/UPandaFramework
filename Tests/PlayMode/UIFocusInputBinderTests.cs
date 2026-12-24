@@ -81,6 +81,16 @@ namespace UPandaGF.Tests
             input.DownActions.Clear();
 
             Assert.AreEqual(1, clicks, "Confirm 应触发焦点项的 Submit/onClick");
+            button.interactable = false;
+            EventSystem.current.SetSelectedGameObject(button.gameObject);
+            Assert.IsFalse(navigator.Submit());
+            Assert.AreEqual(1, clicks, "已禁用的按钮即使仍有焦点也不应提交");
+            var slider = new GameObject("Slider", typeof(RectTransform), typeof(Slider)).GetComponent<Slider>();
+            slider.transform.SetParent(root.transform, false);
+            slider.interactable = false;
+            EventSystem.current.SetSelectedGameObject(slider.gameObject);
+            Assert.IsFalse(navigator.Adjust(1f));
+            Assert.AreEqual(0f, slider.value);
             UnityEngine.Object.DestroyImmediate(root);
             UnityEngine.Object.DestroyImmediate(eventSystemObject);
         }

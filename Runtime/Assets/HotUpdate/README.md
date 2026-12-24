@@ -11,11 +11,11 @@
 
 | 来源 | 行为 |
 | --- | --- |
-| `StreamingAssetsPath` | 用随包文件，启动下载阶段跳过 |
+| `StreamingAssetsPath` | 使用随包文件，本地文件系统在生成更新计划前核对文件，无需下载 |
 | `PersistentDataPath` | 校验本地大小和 MD5，缺失或内容变化时下载 |
 | `RemotePath` | 加载资源时直连远端，启动下载阶段跳过 |
 
-上述规则也适用于主包。远端发布改动主包或依赖关系时，需让清单对应的主包和依赖在各自登记的位置可用。提交前的磁盘校验只覆盖 `PersistentDataPath`，其余来源的问题可能在资源初始化或使用时暴露。 [来源模型](../SourcesLoadMgr/ABSourcesRelated.cs) [更新入口](ContentUpdateService.cs)
+上述规则也适用于主包。框架在解析新清单后检查本地随包文件是否存在且非空，清单声明大小时还会核对字节数。任一文件缺失或大小异常都会中止本次更新，保留旧版本。APK 内资源、URL 和远端包无法通过本地文件检查，发布前需确认这些来源可用。 [来源模型](../SourcesLoadMgr/ABSourcesRelated.cs) [更新入口](ContentUpdateService.cs)
 
 ## 下载、提交与恢复
 

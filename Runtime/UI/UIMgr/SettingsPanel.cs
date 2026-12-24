@@ -30,7 +30,6 @@ namespace UPandaGF
         private SettingsPresenter presenter;
         private ISettingsService settings;
         private IInputService input;
-        private IDisposable uiContext;
 
         private RectTransform content;
         private RectTransform categoryBar;
@@ -59,8 +58,7 @@ namespace UPandaGF
         {
             if (Services == null || Services.Settings == null)
             {
-                Debug.LogError("[SettingsPanel] 缺少 IGameServices.Settings；请通过 UPGameRoot 注入后再打开。");
-                return;
+                throw new InvalidOperationException("[SettingsPanel] 缺少 IGameServices.Settings，请通过 UPGameRoot 注入后再打开。");
             }
 
             settings = Services.Settings;
@@ -78,7 +76,6 @@ namespace UPandaGF
             presenter.RebindMessage += OnRebindMessage;
             settings.PreviewStateChanged += OnPreviewStateChanged;
             if (localization != null) localization.LocaleChanged += OnLocaleChanged;
-            if (input != null) uiContext = input.PushContext(InputContexts.UI);
             if (focusInputBinder != null) focusInputBinder.Configure(Services);
             if (focusInputBinder != null) focusInputBinder.enabled = true;
 
@@ -119,15 +116,13 @@ namespace UPandaGF
             if (settings != null) settings.PreviewStateChanged -= OnPreviewStateChanged;
             if (localization != null) localization.LocaleChanged -= OnLocaleChanged;
             if (focusNavigator != null) focusNavigator.BackRequested -= ClosePanel;
-            uiContext?.Dispose();
-            uiContext = null;
             ClearRows();
         }
 
         private void Update()
         {
             if (presenter == null) return;
-            presenter.PollRebind();
+            if (CanReceiveFocusInput) presenter.PollRebind();
             if (focusInputBinder != null) focusInputBinder.enabled = !presenter.IsCapturing;
             if (presenter.IsCapturing && rebindDeadline > 0f && Time.unscaledTime > rebindDeadline)
                 presenter.CancelRebind(L("settings.rebind.timeout", "改键超时，已取消"));
@@ -146,10 +141,6 @@ namespace UPandaGF
             if (background == null) background = gameObject.AddComponent<Image>();
             background.color = PanelColor;
             background.raycastTarget = true;
-
-            CanvasGroup group = GetComponent<CanvasGroup>();
-            group.interactable = true;
-            group.blocksRaycasts = true;
 
             // 移动端才把窗口收进安全区；PC 的 Window 面板保持固定尺寸，避免变成全屏。
             if (Application.isMobilePlatform && GetComponent<UISafeArea>() == null)

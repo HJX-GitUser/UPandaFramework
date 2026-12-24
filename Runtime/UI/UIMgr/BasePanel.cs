@@ -39,29 +39,15 @@ namespace UPandaGF
 
         internal void AttachManager(UIManager manager) { owner = manager; }
         internal void AttachServices(IGameServices value) { services = value; }
+        internal bool CanReceiveFocusInput => ReferenceEquals(owner, null) ||
+                                              (owner != null && owner.CanReceiveFocusInput(this));
+        internal bool TryClaimFocusInput() => ReferenceEquals(owner, null) ||
+                                              (owner != null && owner.TryClaimFocusInput(this));
 
         /// <summary>
         /// UI组件容器。key 是 GameObject 名称；同名控件按类型查找。
         /// </summary>
         protected Dictionary<string, List<UIBehaviour>> controlDic = new Dictionary<string, List<UIBehaviour>>();
-
-        private static readonly HashSet<string> defaultNameList = new HashSet<string>
-        {
-            "Image",
-            "Text (TMP)",
-            "RawImage",
-            "Background",
-            "Checkmark",
-            "Label",
-            "Text (Legacy)",
-            "Arrow",
-            "Placeholder",
-            "Fill",
-            "Handle",
-            "Viewport",
-            "Scrollbar Horizontal",
-            "Scrollbar Vertical"
-        };
 
         private void Awake()
         {
@@ -71,7 +57,7 @@ namespace UPandaGF
             {
                 UIBehaviour control = controls[i];
                 if (control == null) continue;
-                BasePanel ownerPanel = control.GetComponentInParent<BasePanel>();
+                BasePanel ownerPanel = control.GetComponentInParent<BasePanel>(true);
                 if (ownerPanel != null && ownerPanel != this) continue;
                 RegisterControl(control);
             }
@@ -130,7 +116,7 @@ namespace UPandaGF
             string objName = control.gameObject.name;
             if (controlDic.TryGetValue(objName, out List<UIBehaviour> list))
             {
-                if (!defaultNameList.Contains(objName)) list.Add(control);
+                list.Add(control);
             }
             else
             {
@@ -180,7 +166,7 @@ namespace UPandaGF
             if (!controlDic.TryGetValue(controlName, out List<UIBehaviour> list)) return false;
             for (int i = 0; i < list.Count; i++)
             {
-                if (list[i] is T typed)
+                if (list[i] is T typed && typed != null)
                 {
                     control = typed;
                     return true;

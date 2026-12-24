@@ -18,9 +18,9 @@
 
 ## 兼容接口
 
-- `root.GetAssetsLoader()` 返回 `IAssetsLoader`。旧 `LoadAsync<T>` 或 `LoadAsync(path, type)` 支持 Task 和回调，查不到资源时返回 `null`。旧调用使用 AB 容器管理语义。需要与业务生命周期绑定时使用资源服务租约。
+- `root.GetAssetsLoader()` 返回 `IAssetsLoader`。`LoadAsync<T>` 和 `LoadAsync(path, type)` 的 Task 与回调共用加载逻辑，查不到资源时返回 `null`。在 `NoAssetBundle` 下，裸对象交付前只减去临时引用，保留到清理闲置缓存。在 AB 模式下，仅成功加载后保留包和依赖，结束使用后由 `ABLoadMgr.ReleaseLegacyBundles()` 统一归还。需要精确控制生命周期时使用资源服务租约。
 - 旧 `LoadSceneAsync` 转发给 `ISceneService`。准备回调在进入场景加载阶段时执行，完成回调仅在成功时执行。旧签名没有失败回调，需捕捉失败或取消时直接 await `ISceneService.LoadAsync`。
-- `LoadAssemblyAsync` 在 Player 从 `TextAsset` 字节调用 `Assembly.Load`。Editor 查找当前已加载的同名程序集。程序集热更依赖项目按目标平台配置 HybridCLR 和 AOT 元数据，普通资源加载本身不会装配这些依赖。
+- `LoadAssemblyAsync` 在 Player 持有 `TextAsset` 租约直至 `Assembly.Load` 完成，成功和异常都会归还租约。Editor 只查找已加载程序集，依次去掉文件名末尾的 `.bytes` 和 `.dll`，保留程序集名称中的点号。例如 `UPandaGF.Assets.dll.bytes` 会匹配 `UPandaGF.Assets`。程序集热更依赖项目按目标平台配置 HybridCLR 和 AOT 元数据，普通资源加载本身不会装配这些依赖。
 - `Shutdown` 使初始化代次失效并清理场景与 AB 引用。AB 模式下 `ClearAB` 也会使入口失去就绪状态，调用方需重新装配才可继续使用。
 
 在 Unity Test Runner 运行 [路径分类测试](../../../Tests/EditMode/ScenePathClassificationTests.cs) 和 [场景资源提供者测试](../../../Tests/EditMode/SceneServiceAssetProviderTests.cs)，再用实际首场景分别验证 Editor 直读与目标 Player AB 启动。 [兼容接口源码](IAssetsLoader.cs)

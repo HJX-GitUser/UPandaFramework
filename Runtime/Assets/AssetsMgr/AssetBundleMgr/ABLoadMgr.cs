@@ -34,10 +34,11 @@ namespace UPandaGF
         private readonly Dictionary<string, string> loadedSources = new Dictionary<string, string>();
         private readonly Dictionary<string, BundleOperation> operations = new Dictionary<string, BundleOperation>();
         private readonly Dictionary<string, Task> retiring = new Dictionary<string, Task>();
-        private readonly HashSet<AssetOperation> assetOperations = new HashSet<AssetOperation>();
+        // ClearAB 会清空当前代次。共享原生加载，不共享每个等待者的独立租约。
+        private readonly Dictionary<(string bundle, string name, Type type), AssetOperation> assetOperations =
+            new Dictionary<(string bundle, string name, Type type), AssetOperation>();
         private ABSourcesRelated sourceRef;
         private readonly Dictionary<string, int> leasePins = new Dictionary<string, int>();
-        private readonly HashSet<string> managedBundles = new HashSet<string>();
         /// <summary>被旧接口（GetAssetBundle / LoadResAsync）占用的包。它们也计入 <see cref="leasePins"/>，
         /// 由 <see cref="ReleaseLegacyBundles"/> 统一释放，不再维护第二套“永不卸载”的集合。</summary>
         private readonly HashSet<string> legacyPinned = new HashSet<string>();
@@ -198,7 +199,8 @@ namespace UPandaGF
                 // 原生收尾完成后才允许下一代同名加载启动。
                 operation.settled.TrySetResult(true);
                 operation.result.TrySetResult(null);
-                CollectLeaseBundles();
+                // 结果回调可以同步归还最后一个租约，此时本包的请求刚刚摘除。
+                if (Current(operation.generation)) CollectBundle(operation.name);
             }
         }
         private void Progress(BundleOperation operation, float value, bool complete = false)
@@ -208,8 +210,7 @@ namespace UPandaGF
         /// <summary>旧接口：加载并“占用”包（计入租约计数），需要 <see cref="ReleaseLegacyBundles"/> 或 <see cref="UnLoadAB"/> 之前手动释放占用。</summary>
         public Task<AssetBundle> GetAssetBundle(string abName, ABLoadPath loodPath)
         {
-            PinLegacy(abName);
-            return GetAssetBundleCore(abName, loodPath);
+            return KeepLegacyAsync(abName, generation, AcquireBundleAsync(abName, loodPath));
         }
         private async Task<AssetBundle> GetAssetBundleCore(string abName, ABLoadPath loodPath)
         {
@@ -237,27 +238,47 @@ namespace UPandaGF
         { _ = Deliver(GetAssetBundle(abName, loodPath), callback); }
         public async Task<T> LoadResAsync<T>(string abName, string resName, ABLoadPath loodPath) where T : Object
         { return await LoadResAsync(abName, resName, typeof(T), loodPath) as T; }
-        public async Task<Object> LoadResAsync(string abName, string resName, Type type, ABLoadPath loodPath)
+        public Task<Object> LoadResAsync(string abName, string resName, Type type, ABLoadPath loodPath)
         {
-            int epoch = generation;
-            var bundle = await GetAssetBundle(abName, loodPath);
-            if (!Current(epoch) || bundle == null) return null;
-            var operation = new AssetOperation();
-            assetOperations.Add(operation);
-            _ = RunAsset(operation, bundle, resName, type, epoch);
-            return await operation.result.Task;
+            return KeepLegacyAsync(abName, generation, AcquireTypedAsync<Object>(abName, resName, type, loodPath));
         }
-        private async Task RunAsset(AssetOperation operation, AssetBundle bundle, string name, Type type, int epoch)
+        // 加载期间由临时租约保护目标和依赖。仅在资源成功交付时转为旧接口的长期持有。
+        private async Task<T> KeepLegacyAsync<T>(string abName, int epoch, Task<AssetLease<T>> loading) where T : Object
         {
+            using (var lease = await loading)
+            {
+                if (!Current(epoch) || lease == null || lease.Asset == null) return null;
+                PinLegacy(abName);
+                return lease.Asset;
+            }
+        }
+        private Task<Object> LoadAsset(string abName, AssetBundle bundle, string name, Type type, int epoch)
+        {
+            var key = (abName, name, type);
+            if (assetOperations.TryGetValue(key, out var pending)) return pending.result.Task;
+            var operation = new AssetOperation();
+            assetOperations.Add(key, operation);
+            _ = RunAsset(operation, bundle, key, epoch);
+            return operation.result.Task;
+        }
+        private async Task RunAsset(AssetOperation operation, AssetBundle bundle, (string bundle, string name, Type type) key, int epoch)
+        {
+            Object result = null;
             try
             {
-                var request = bundle.LoadAssetAsync(name, type);
+                var request = bundle.LoadAssetAsync(key.name, key.type);
                 if (request == null) return;
                 await WaitOperation(request, null);
-                operation.result.TrySetResult(Current(epoch) ? request.asset : null);
+                if (Current(epoch)) result = request.asset;
             }
             catch (Exception e) { if (Current(epoch)) Debug.LogException(e); }
-            finally { assetOperations.Remove(operation); operation.settled.TrySetResult(true); operation.result.TrySetResult(null); CollectLeaseBundles(); }
+            finally
+            {
+                // 先摘除再唤醒调用方，允许重入重试。同名的下一代请求必须保留。
+                if (Current(epoch)) assetOperations.Remove(key);
+                operation.settled.TrySetResult(true);
+                operation.result.TrySetResult(result);
+            }
         }
         public void LoadResAsync<T>(string abName, string resName, ABLoadPath loodPath, UnityAction<T> callBack) where T : Object
         { _ = Deliver(LoadResAsync<T>(abName, resName, loodPath), callBack); }
@@ -271,17 +292,17 @@ namespace UPandaGF
             try { result = await task; } catch (Exception e) { Debug.LogException(e); }
             ResourcesLoader.InvokeCallbacks(callback, result);
         }
-        public async Task<AssetLease<T>> AcquireAsync<T>(string abName, string resName, ABLoadPath path) where T : Object
+        public Task<AssetLease<T>> AcquireAsync<T>(string abName, string resName, ABLoadPath path) where T : Object
+        { return AcquireTypedAsync<T>(abName, resName, typeof(T), path); }
+        private async Task<AssetLease<T>> AcquireTypedAsync<T>(string abName, string resName, Type type, ABLoadPath path) where T : Object
         {
+            int epoch = generation;
             var bundleLease = await AcquireBundleAsync(abName, path);
             if (bundleLease == null) return null;
-            int epoch = generation;
             try
             {
-                var operation = new AssetOperation();
-                assetOperations.Add(operation);
-                _ = RunAsset(operation, bundleLease.Asset, resName, typeof(T), epoch);
-                var asset = await operation.result.Task as T;
+                if (!Current(epoch)) return null;
+                var asset = await LoadAsset(abName, bundleLease.Asset, resName, type, epoch) as T;
                 if (!Current(epoch) || asset == null) return null;
                 var owned = bundleLease;
                 bundleLease = null;
@@ -295,7 +316,7 @@ namespace UPandaGF
             int epoch = generation;
             var names = new List<string>(manifest.GetAllDependencies(name));
             if (!names.Contains(name)) names.Add(name);
-            foreach (var item in names) { leasePins[item] = GetLeaseCount(item) + 1; managedBundles.Add(item); }
+            foreach (var item in names) leasePins[item] = GetLeaseCount(item) + 1;
             bool transferred = false;
             try
             {
@@ -309,12 +330,14 @@ namespace UPandaGF
         private void ReleasePins(List<string> names, int epoch)
         {
             if (!Current(epoch)) return;
-            foreach (string name in names)
-            {
-                int count = GetLeaseCount(name);
-                if (count <= 1) leasePins.Remove(name); else leasePins[name] = count - 1;
-            }
-            CollectLeaseBundles();
+            foreach (string name in names) ReleasePin(name);
+        }
+        private void ReleasePin(string name)
+        {
+            int count = GetLeaseCount(name);
+            if (count > 1) { leasePins[name] = count - 1; return; }
+            leasePins.Remove(name);
+            CollectBundle(name);
         }
         /// <summary>
         /// 把旧接口（GetAssetBundle / LoadResAsync）占用的包挂到租约计数上。
@@ -331,32 +354,25 @@ namespace UPandaGF
         {
             if (string.IsNullOrEmpty(name) || !legacyPinned.Add(name)) return;
             leasePins[name] = GetLeaseCount(name) + 1;
-            managedBundles.Add(name);
         }
         /// <summary>释放所有旧接口占用的包；返回释放的包数量。未释放的包会继续留在内存里。</summary>
         public int ReleaseLegacyBundles()
         {
             if (legacyPinned.Count == 0) return 0;
             int released = legacyPinned.Count;
-            foreach (string name in legacyPinned)
-            {
-                int count = GetLeaseCount(name);
-                if (count <= 1) leasePins.Remove(name); else leasePins[name] = count - 1;
-            }
+            foreach (string name in legacyPinned) ReleasePin(name);
             legacyPinned.Clear();
-            CollectLeaseBundles();
             return released;
         }
-        private void CollectLeaseBundles()
+        private void CollectBundle(string name)
         {
-            if (assetOperations.Count > 0 || operations.Count > 0) return;
-            foreach (string name in new List<string>(managedBundles))
-                if (GetLeaseCount(name) == 0 && name != MainName)
-                { UnLoadAB(name); managedBundles.Remove(name); }
+            if (name != MainName) UnLoadAB(name);
         }
         public bool UnLoadAB(string name)
         {
-            if (GetLeaseCount(name) > 0 || operations.ContainsKey(name) || assetOperations.Count > 0) return false;
+            // 每个原生资源请求都持有其所在包和传递依赖，其他包的请求不会阻塞本包回收。
+            if (GetLeaseCount(name) > 0 || operations.ContainsKey(name)) return false;
+            if (name == MainName && (operations.Count > 0 || assetOperations.Count > 0)) return false;
             AssetBundle bundle;
             if (_loadedBundles.TryGetValue(name, out bundle))
             {
@@ -369,14 +385,14 @@ namespace UPandaGF
         public void ClearAB()
         {
             generation++;
-            leasePins.Clear(); managedBundles.Clear(); legacyPinned.Clear();
+            leasePins.Clear(); legacyPinned.Clear();
             progressPumps.Clear(); progressBuffer.Clear();
             var completed = new List<string>();
             foreach (var pair in retiring) if (pair.Value.IsCompleted) completed.Add(pair.Key);
             foreach (var name in completed) retiring.Remove(name);
             var bundles = new Dictionary<string, AssetBundle>(_loadedBundles);
             var pending = new List<BundleOperation>(operations.Values);
-            var assets = new List<AssetOperation>(assetOperations);
+            var assets = new List<AssetOperation>(assetOperations.Values);
             _loadedBundles.Clear(); loadedSources.Clear(); operations.Clear(); assetOperations.Clear();
             mainAB = null; manifest = null; sourceRef = null;
             foreach (var operation in pending) retiring[operation.name] = operation.settled.Task;
@@ -389,7 +405,6 @@ namespace UPandaGF
             {
                 if (operation.request != null) operation.request.Abort();
                 operation.result.TrySetResult(null);
-                CollectLeaseBundles();
             }
             foreach (var operation in assets) operation.result.TrySetResult(null);
         }

@@ -24,20 +24,25 @@ namespace UPandaGF
         internal readonly Type panelType;
         internal readonly E_UI_Layer layer;
         internal readonly int generation;
+        internal readonly Task<UIPanelState> completion;
 
-        internal UIPanelHandle(UIManager owner, string path, Type panelType, E_UI_Layer layer, int generation)
+        internal UIPanelHandle(UIManager owner, string path, Type panelType, E_UI_Layer layer, int generation,
+            Task<UIPanelState> completion = null)
         {
             this.owner = owner;
             this.path = path;
             this.panelType = panelType;
             this.layer = layer;
             this.generation = generation;
+            this.completion = completion;
         }
 
         public string Key => path;
         public Type PanelType => panelType;
         public E_UI_Layer Layer => layer;
-        public UIPanelState State => owner != null ? owner.GetPanelState(path, generation) : UIPanelState.Closed;
+        public UIPanelState State => completion != null && completion.IsCompleted && completion.Result == UIPanelState.Failed
+            ? UIPanelState.Failed
+            : owner != null ? owner.GetPanelState(path, generation) : UIPanelState.Closed;
         public BasePanel Panel => owner != null ? owner.GetPanelForHandle(path, generation) : null;
         public bool IsOpen => State == UIPanelState.Opened;
         public Task<bool> CloseAsync() => owner != null ? owner.CloseAsync(this) : Task.FromResult(false);

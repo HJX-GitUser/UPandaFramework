@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
@@ -62,6 +64,13 @@ namespace UPandaGF.Tests.EditMode
 
         [UILoadInfo(E_UI_Layer.Main, AssetLoadMethod.Resources, "UI/Test.prefab")]
         private sealed class ExtensionPathPanel : BasePanel
+        {
+            public override void OnOpen(object panelArg = null) { }
+            public override void OnClose() { }
+        }
+
+        [UILoadInfo(E_UI_Layer.Main, AssetLoadMethod.AssetBundle, "Assets/UI/Demo.prefab")]
+        private sealed class BundlePanel : BasePanel
         {
             public override void OnOpen(object panelArg = null) { }
             public override void OnClose() { }
@@ -155,6 +164,32 @@ namespace UPandaGF.Tests.EditMode
 
             Assert.IsTrue(HasError(report, "ui_Layer"));
             Assert.IsTrue(HasError(report, ".prefab"));
+        }
+
+        [Test]
+        public void BundleUsesExactManifestKeyAndSkipsResourcesResolver()
+        {
+            var types = new[] { typeof(BundlePanel) };
+            var report = UIPanelValidator.ValidateTypes(types, _ => throw new InvalidOperationException(), false);
+            Assert.IsTrue(report.Passed);
+            Assert.AreEqual(1, report.WarningCount);
+            Assert.IsTrue(UIPanelValidator.ValidateTypes(types, null, false, path => path == "Assets/UI/Demo.prefab").Passed);
+            Assert.IsFalse(UIPanelValidator.ValidateTypes(types, null, false, path => path == "assets/ui/demo.prefab").Passed);
+        }
+
+        [Test]
+        public void RootTypeMismatchIsErrorAndNestedPanelControlsAreIsolated()
+        {
+            GameObject prefab = CreatePrefab("Root");
+            CreateButton(prefab.transform, "Click");
+            var nested = CreatePrefab("Nested");
+            nested.transform.SetParent(prefab.transform, false);
+            nested.AddComponent<DuplicateA>();
+            CreateButton(nested.transform, "Click");
+            var types = new[] { typeof(ValidPanel) };
+            Assert.AreEqual(0, UIPanelValidator.ValidateTypes(types, _ => prefab, false).Issues.Count);
+            prefab.AddComponent<DuplicateB>();
+            Assert.IsTrue(HasError(UIPanelValidator.ValidateTypes(types, _ => prefab, false), "BasePanel"));
         }
 
         [Test]
@@ -254,24 +289,44 @@ namespace UPandaGF.Tests.EditMode
                 }
             };
 
-            string code = UIAutoGenerator.BuildScriptContent(CreateSettings(), controls);
+            string business = UIAutoGenerator.BuildBusinessContent(CreateSettings());
+            string code = UIAutoGenerator.BuildBindingsContent(CreateSettings(), controls);
 
-            StringAssert.Contains("public partial class DemoPanel : BasePanel", code);
+            StringAssert.Contains("public partial class DemoPanel : BasePanel", business);
+            StringAssert.Contains("public partial class DemoPanel", code);
             StringAssert.Contains("[UILoadInfo(E_UI_Layer.Main, AssetLoadMethod.Resources, \"UI/Demo\"", code);
             StringAssert.Contains("modal = true", code);
             StringAssert.Contains("pool = true", code);
             StringAssert.Contains("order = 3", code);
             StringAssert.Contains("protected override void OnAwake()", code);
-            StringAssert.Contains("public override void OnOpen(object panelArg = null)", code);
-            StringAssert.Contains("public override void OnClose()", code);
+            StringAssert.Contains("public override void OnOpen(object panelArg = null)", business);
+            StringAssert.Contains("BindOpenEvents();", business);
+            StringAssert.Contains("public override void OnClose()", business);
+            StringAssert.DoesNotContain("TODO", code);
+            StringAssert.DoesNotContain("btnClose", business);
             StringAssert.Contains("TryGetControl(\"BtnClose\", out btnClose);", code);
             StringAssert.Contains("TMP_InputField inpName;", code);
-            StringAssert.Contains("OpenEvents.Listen(btnClose.onClick, OnBtnCloseClick);", code);
-            StringAssert.Contains("private void OnInpNameEndEdit(string value)", code);
+            StringAssert.Contains("OpenEvents.Listen(btnClose.onClick, () => OnButtonClick(\"BtnClose\"));", code);
+            StringAssert.Contains("OpenEvents.Listen(inpName.onEndEdit, value => OnEndEdit(\"InpName\", value));", code);
+            StringAssert.Contains("partial void OnEndEdit(string name, string value);", code);
+            StringAssert.Contains("partial void OnEndEdit(string name, string value)", business);
             StringAssert.DoesNotContain("InputFieldTMP", code);
             StringAssert.DoesNotContain("ScrollView", code);
             StringAssert.DoesNotContain("EditorApplication.update", code);
             StringAssert.DoesNotContain("private void OnDestroy()", code);
+        }
+
+        [Test]
+        public void TemplateEscapesControlNamesAndGuardsMissingReferences()
+        {
+            var controls = new List<UIAutoControl>
+            {
+                new UIAutoControl { TypeName = "Button", FieldName = "btnOk", GameObjectName = "确认\"购买\"\\A\nB",
+                    Event = UIAutoControlEvent.Click }
+            };
+            string code = UIAutoGenerator.BuildBindingsContent(CreateSettings(), controls);
+            StringAssert.Contains("TryGetControl(\"确认\\\"购买\\\"\\\\A\\nB\", out btnOk);", code);
+            StringAssert.Contains("if (btnOk != null) OpenEvents.Listen(btnOk.onClick", code);
         }
 
         [Test]
@@ -280,7 +335,7 @@ namespace UPandaGF.Tests.EditMode
             UIAutoGeneratorSettings settings = CreateSettings();
             settings.GenerateBindCode = false;
             settings.GenerateEventStubs = false;
-            string code = UIAutoGenerator.BuildScriptContent(settings, new List<UIAutoControl>
+            string code = UIAutoGenerator.BuildBindingsContent(settings, new List<UIAutoControl>
             {
                 new UIAutoControl
                 {
@@ -291,8 +346,74 @@ namespace UPandaGF.Tests.EditMode
 
             StringAssert.DoesNotContain("AutoBindComponents", code);
             StringAssert.DoesNotContain("OpenEvents.Listen", code);
-            StringAssert.Contains("public override void OnOpen(object panelArg = null)", code);
-            StringAssert.Contains("public override void OnClose()", code);
+            StringAssert.Contains("private void BindOpenEvents()", code);
+            string business = UIAutoGenerator.BuildBusinessContent(settings);
+            StringAssert.DoesNotContain("partial void OnButtonClick", business);
+            StringAssert.Contains("public override void OnOpen(object panelArg = null)", business);
+            StringAssert.Contains("public override void OnClose()", business);
+        }
+
+        [Test]
+        public void RegenerationUpdatesOnlyBindingsAndKeepsBusinessBytes()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "UPandaUI-" + Guid.NewGuid().ToString("N"));
+            string business = Path.Combine(folder, "DemoPanel.cs");
+            string bindings = Path.Combine(folder, "DemoPanel.Bindings.cs");
+            try
+            {
+                var settings = CreateSettings();
+                var root = CreateRoot();
+                var first = CreateButton(root.transform, "Start");
+                UIAutoGenerator.WriteScripts(folder, settings, UIAutoGenerator.CollectControls(root));
+                StringAssert.Contains("OnButtonClick(\"Start\")", File.ReadAllText(bindings));
+                string edited = File.ReadAllText(business).Replace("BindOpenEvents();", "BindOpenEvents(); // 业务保留");
+                File.WriteAllText(business, edited, new UTF8Encoding(true));
+                byte[] original = File.ReadAllBytes(business);
+
+                UnityEngine.Object.DestroyImmediate(first.gameObject);
+                CreateButton(root.transform, "Buy");
+                UIAutoGenerator.WriteScripts(folder, settings, UIAutoGenerator.CollectControls(root));
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(business));
+                string updated = File.ReadAllText(bindings);
+                StringAssert.DoesNotContain("\"Start\"", updated);
+                StringAssert.Contains("OnButtonClick(\"Buy\")", updated);
+                StringAssert.Contains("partial void OnButtonClick(string name);", updated);
+                StringAssert.DoesNotContain("OnBuyClick", updated);
+
+                settings.GenerateEventStubs = false;
+                UIAutoGenerator.WriteScripts(folder, settings, Array.Empty<UIAutoControl>());
+                StringAssert.DoesNotContain("OpenEvents.Listen", File.ReadAllText(bindings));
+                StringAssert.Contains("partial void OnButtonClick(string name);", File.ReadAllText(bindings));
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(business));
+                settings.NamespaceName = "Other.UI";
+                Assert.Throws<InvalidOperationException>(() => UIAutoGenerator.WriteScripts(folder, settings, null));
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(business));
+            }
+            finally
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [TestCase("DemoPanel.cs")]
+        [TestCase("DemoPanel.Bindings.cs")]
+        public void UnmarkedFileBlocksGenerationBeforeAnyWrite(string collision)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "UPandaUI-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string path = Path.Combine(folder, collision);
+                const string content = "// <auto-generated>\n// 其它工具或手写文件";
+                File.WriteAllText(path, content);
+                Assert.Throws<InvalidOperationException>(() => UIAutoGenerator.WriteScripts(folder, CreateSettings(), null));
+                Assert.AreEqual(content, File.ReadAllText(path));
+                Assert.AreEqual(1, Directory.GetFiles(folder).Length);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
         }
 
         [Test]

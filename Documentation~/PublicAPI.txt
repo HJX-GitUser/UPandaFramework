@@ -95,6 +95,7 @@ UPandaGF.Assets | UPandaGF.AssetReferenceSerializer | method public static Syste
 UPandaGF.Assets | UPandaGF.AssetReferenceSerializer | method public static UPandaGF.ABSourcesRelated Decode(System.Byte[] bytes, optional UPandaGF.AssetBundleClassificationWindowConfig config = null)
 UPandaGF.Assets | UPandaGF.AssetReferenceValidation | type public abstract sealed class : System.Object
 UPandaGF.Assets | UPandaGF.AssetReferenceValidation | method public static System.Void Validate(UPandaGF.ABSourcesRelated data)
+UPandaGF.Assets | UPandaGF.AssetReferenceValidation | method public static System.Void ValidateBundledFiles(UPandaGF.ABSourcesRelated data, System.String streamingAssetsPath, System.String relativeRoot)
 UPandaGF.Assets | UPandaGF.AssetRelatedArg | type public class : System.Object
 UPandaGF.Assets | UPandaGF.AssetRelatedArg | field public System.String bundleName
 UPandaGF.Assets | UPandaGF.AssetRelatedArg | field public System.String sourceName
@@ -280,7 +281,7 @@ UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tas
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tasks.Task CommitAsync(UPandaGF.HotUpdatePlan plan)
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tasks.Task DisposeAsync()
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tasks.Task`1<UPandaGF.ABSourcesRelated> ReadLocalAsync(UPandaGF.AssetBundleClassificationWindowConfig aes, optional System.Boolean verifyFiles = False)
-UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tasks.Task`1<UPandaGF.HotUpdatePlan> PrepareAsync(UPandaGF.AssetBundleClassificationWindowConfig aes, UPandaGF.ABSourcesRelated bundled)
+UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public System.Threading.Tasks.Task`1<UPandaGF.HotUpdatePlan> PrepareAsync(UPandaGF.AssetBundleClassificationWindowConfig aes, UPandaGF.ABSourcesRelated bundled, optional System.String streamingAssetsPath = null)
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public final virtual System.Void Dispose()
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public static System.Threading.Tasks.Task`1<System.Boolean> RecoveryRequiredAsync(System.String persistentRoot)
 UPandaGF.Assets | UPandaGF.HotUpdateStorage | method public static System.Threading.Tasks.Task`1<UPandaGF.ABSourcesRelated> DecodeManifestAsync(System.Byte[] bytes, optional UPandaGF.AssetBundleClassificationWindowConfig aes = null)
@@ -1198,7 +1199,7 @@ UPandaGF.Core | UPandaGF.IInputBackend | method public abstract virtual System.S
 UPandaGF.Core | UPandaGF.ISceneAssetProvider | type public interface
 UPandaGF.Core | UPandaGF.ISceneAssetProvider | method public abstract virtual System.Threading.Tasks.Task`1<System.IDisposable> PrepareSceneAsync(System.String path, System.Threading.CancellationToken token)
 UPandaGF.Core | UPandaGF.ISceneBackend | type public interface
-UPandaGF.Core | UPandaGF.ISceneBackend | method public abstract virtual System.Threading.Tasks.Task UnloadAsync(UnityEngine.SceneManagement.Scene scene)
+UPandaGF.Core | UPandaGF.ISceneBackend | method public abstract virtual System.Threading.Tasks.Task UnloadAsync(UnityEngine.SceneManagement.Scene scene, System.Action accepted)
 UPandaGF.Core | UPandaGF.ISceneBackend | method public abstract virtual System.Threading.Tasks.Task`1<UnityEngine.SceneManagement.Scene> LoadAsync(System.String path, UnityEngine.SceneManagement.LoadSceneMode mode, System.Action`1<System.Single> progress)
 UPandaGF.Core | UPandaGF.ISettingsApplier | type public interface
 UPandaGF.Core | UPandaGF.ISettingsApplier | method public abstract virtual System.Boolean CanApply(UPandaGF.SettingsData data)
@@ -1462,7 +1463,7 @@ UPandaGF.Core | UPandaGF.UnityLegacyInputBackend | method public final virtual S
 UPandaGF.Core | UPandaGF.UnityLegacyInputBackend | method public final virtual System.Single Axis(System.String name)
 UPandaGF.Core | UPandaGF.UnitySceneBackend | type public sealed class : System.Object, UPandaGF.ISceneBackend
 UPandaGF.Core | UPandaGF.UnitySceneBackend | method public System.Void .ctor()
-UPandaGF.Core | UPandaGF.UnitySceneBackend | method public final virtual System.Threading.Tasks.Task UnloadAsync(UnityEngine.SceneManagement.Scene scene)
+UPandaGF.Core | UPandaGF.UnitySceneBackend | method public final virtual System.Threading.Tasks.Task UnloadAsync(UnityEngine.SceneManagement.Scene scene, System.Action accepted)
 UPandaGF.Core | UPandaGF.UnitySceneBackend | method public final virtual System.Threading.Tasks.Task`1<UnityEngine.SceneManagement.Scene> LoadAsync(System.String path, UnityEngine.SceneManagement.LoadSceneMode mode, System.Action`1<System.Single> progress)
 UPandaGF.Diagnostics | UPandaGF.FramePerformanceReport | type [IsReadOnlyAttribute] public struct : System.ValueType
 UPandaGF.Diagnostics | UPandaGF.FramePerformanceReport | field public readonly System.Double MaxFrameMs
@@ -2913,6 +2914,7 @@ UPandaGF.UI | UPandaGF.IUIService | method public abstract virtual System.Void S
 UPandaGF.UI | UPandaGF.IUIService | method public abstract virtual System.Void Shutdown()
 UPandaGF.UI | UPandaGF.IUIService | method public abstract virtual T GetPanel<T : UPandaGF.BasePanel>()
 UPandaGF.UI | UPandaGF.IUIService | method public abstract virtual UPandaGF.BasePanel GetPanel(System.Type panelType)
+UPandaGF.UI | UPandaGF.IUIService | method public abstract virtual UPandaGF.UIPanelHandle BeginOpen(System.Type panelType, optional System.Object panelArg = null)
 UPandaGF.UI | UPandaGF.IUIService | property System.Single UiScale { public abstract virtual get; }
 UPandaGF.UI | UPandaGF.IUIServiceConsumer | type public interface
 UPandaGF.UI | UPandaGF.IUIServiceConsumer | method public abstract virtual System.Void ConfigureUi(UPandaGF.IUIService ui)
@@ -3091,10 +3093,8 @@ UPandaGF.UI | UPandaGF.UILoadInfoAttribute | property UPandaGF.AssetLoadMethod l
 UPandaGF.UI | UPandaGF.UILoadInfoAttribute | property UPandaGF.E_UI_Layer ui_Layer { public get; }
 UPandaGF.UI | UPandaGF.UILoadInfoAttribute | property UPandaGF.UIPanelPlacement placement { public get; public set; }
 UPandaGF.UI | UPandaGF.UIManager | type public class : UnityEngine.MonoBehaviour, UPandaGF.IUIService
-UPandaGF.UI | UPandaGF.UIManager | field public System.Collections.Generic.Dictionary`2<System.String,UPandaGF.BasePanel> panelDic
 UPandaGF.UI | UPandaGF.UIManager | field public UnityEngine.Camera uiCamera
 UPandaGF.UI | UPandaGF.UIManager | field public UnityEngine.Canvas uiCanvas
-UPandaGF.UI | UPandaGF.UIManager | method [ObsoleteAttribute("UIManager 只通过 IAssetService 取资源；请改用 Configure(IAssetService) 或 services.Assets。")] public System.Void SetResourcesLoader(UPandaGF.IAssetsLoader loader, UPandaGF.ResourcesLoader resources)
 UPandaGF.UI | UPandaGF.UIManager | method public System.Void .ctor()
 UPandaGF.UI | UPandaGF.UIManager | method public System.Void ClearPanelPool()
 UPandaGF.UI | UPandaGF.UIManager | method public System.Void Configure(UPandaGF.IAssetService service, optional UPandaGF.ILogService logger = null)
@@ -3130,6 +3130,7 @@ UPandaGF.UI | UPandaGF.UIManager | method public final virtual System.Void ShowP
 UPandaGF.UI | UPandaGF.UIManager | method public final virtual System.Void Shutdown()
 UPandaGF.UI | UPandaGF.UIManager | method public final virtual T GetPanel<T : UPandaGF.BasePanel>()
 UPandaGF.UI | UPandaGF.UIManager | method public final virtual UPandaGF.BasePanel GetPanel(System.Type panelType)
+UPandaGF.UI | UPandaGF.UIManager | method public final virtual UPandaGF.UIPanelHandle BeginOpen(System.Type panelType, optional System.Object panelArg = null)
 UPandaGF.UI | UPandaGF.UIManager | method public static System.Void AddCustomEventListener(UnityEngine.EventSystems.UIBehaviour control, UnityEngine.EventSystems.EventTriggerType type, UnityEngine.Events.UnityAction`1<UnityEngine.EventSystems.BaseEventData> callBack)
 UPandaGF.UI | UPandaGF.UIManager | method public static System.Void AddDefaultInputModule(UnityEngine.GameObject eventSystem)
 UPandaGF.UI | UPandaGF.UIManager | property System.Boolean AutoCreateEventSystem { public get; public set; }

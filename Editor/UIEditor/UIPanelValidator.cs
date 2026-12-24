@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.EventSystems;
-using UnityEngine.UI;
 
 namespace UPandaGF.GFEditor
 {
@@ -99,7 +98,32 @@ namespace UPandaGF.GFEditor
         /// <summary>扫描所有运行时面板；log 为 true 时逐条写入 Console。</summary>
         public static UIPanelValidationReport ValidateAll(bool log = true)
         {
-            return ValidateTypes(CollectPanelTypes(), path => Resources.Load<GameObject>(path), log);
+            var types = CollectPanelTypes();
+            var bundles = types.FirstOrDefault(type =>
+                type.GetCustomAttribute<UILoadInfoAttribute>(false)?.loadMethod == AssetLoadMethod.AssetBundle);
+            Func<string, bool> contains = null;
+            string manifestError = null;
+            if (bundles != null && File.Exists(UPGameRootConfigFile.AbsolutePath) &&
+                File.Exists(Path.Combine(Application.streamingAssetsPath, "Data", AssetDataNames.assetData)))
+            {
+                try
+                {
+                    var config = UPGameRootConfigPersistence.ParseRoot(File.ReadAllText(UPGameRootConfigFile.AbsolutePath));
+                    if (config?.method == AssetLoaddingMethod.AssetBundle)
+                    {
+                        var manifest = FrameworkBuildPipeline.ReadBundledManifest(config);
+                        if (manifest != null) contains = manifest.sourcesDic.ContainsKey;
+                    }
+                }
+                catch (Exception e) { manifestError = "读取随包配置或资源清单失败。" + e.Message; }
+            }
+            var report = ValidateTypes(types, null, log, contains);
+            if (manifestError != null)
+            {
+                report.Error(bundles, null, manifestError);
+                if (log) Debug.LogError("[UIPanelValidator] " + manifestError);
+            }
+            return report;
         }
 
         /// <summary>收集可扫描程序集里的具体 BasePanel 子类。</summary>
@@ -139,7 +163,7 @@ namespace UPandaGF.GFEditor
         /// 测试可注入自定义解析器，避免依赖真实 Resources 资源。
         /// </summary>
         public static UIPanelValidationReport ValidateTypes(IEnumerable<Type> panelTypes,
-            Func<string, GameObject> prefabResolver = null, bool log = true)
+            Func<string, GameObject> prefabResolver = null, bool log = true, Func<string, bool> bundleContains = null)
         {
             UIPanelValidationReport report = new UIPanelValidationReport();
             if (panelTypes == null) return report;
@@ -184,10 +208,13 @@ namespace UPandaGF.GFEditor
                     }
                     bucket.Add(type);
 
-                    if (path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                        report.Error(type, path, "loadPath 不能带 .prefab 扩展名。");
-                    if (path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Assets\\", StringComparison.Ordinal))
-                        report.Error(type, path, "loadPath 必须是资源相对路径（如 UI/SettingsPanel），不是 Assets/ 工程路径。");
+                    if (info.loadMethod == AssetLoadMethod.Resources)
+                    {
+                        if (path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                            report.Error(type, path, "Resources 路径不能带 .prefab 扩展名。");
+                        if (path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Assets\\", StringComparison.Ordinal))
+                            report.Error(type, path, "Resources 路径应相对 Resources 目录，如 UI/SettingsPanel。");
+                    }
                     if (path.StartsWith("/") || path.StartsWith("\\"))
                         report.Error(type, path, "loadPath 不能以斜杠开头。");
                 }
@@ -208,15 +235,20 @@ namespace UPandaGF.GFEditor
                         report.Error(type, path, "Resources 中找不到预制体（路径需相对 Resources 目录）。");
                         continue;
                     }
-                    if (prefab.transform as RectTransform == null)
-                        report.Error(type, path, "预制体根节点必须是 RectTransform（UI 面板）。");
-                    else
-                        CheckDuplicateInteractiveNames(report, type, path, prefab);
+                    CheckPrefab(report, type, path, prefab);
                 }
-                else if (info.loadMethod == AssetLoadMethod.AssetBundle && !warnedAssetBundle)
+                else if (info.loadMethod == AssetLoadMethod.AssetBundle)
                 {
-                    warnedAssetBundle = true;
-                    report.Warning(type, path, "AssetBundle 预制体存在性由构建清单校验，本次只检查特性/路径/层级。");
+                    if (bundleContains != null)
+                    {
+                        if (!bundleContains(path))
+                            report.Error(type, path, "随包清单 sourcesDic 中缺少该资源，请检查完整路径、扩展名和大小写。");
+                    }
+                    else if (!warnedAssetBundle)
+                    {
+                        warnedAssetBundle = true;
+                        report.Warning(type, path, "未提供随包 AssetBundle 清单，跳过映射检查。纯热更新项目请核对远程清单。");
+                    }
                 }
             }
 
@@ -243,33 +275,23 @@ namespace UPandaGF.GFEditor
             return report;
         }
 
-        private static void CheckDuplicateInteractiveNames(UIPanelValidationReport report, Type panelType,
+        private static void CheckPrefab(UIPanelValidationReport report, Type panelType,
             string path, GameObject prefab)
         {
-            Dictionary<string, int> counts = new Dictionary<string, int>();
-            UIBehaviour[] behaviours = prefab.GetComponentsInChildren<UIBehaviour>(true);
-            for (int i = 0; i < behaviours.Length; i++)
+            if (!(prefab.transform is RectTransform))
+                report.Error(panelType, path, "预制体根节点必须是 RectTransform（UI 面板）。");
+            var attached = prefab.GetComponents<BasePanel>();
+            if (attached.Length > 1 || (attached.Length == 1 && attached[0].GetType() != panelType))
+                report.Error(panelType, path, "根节点只能挂载目标 BasePanel 类型 " + panelType.Name + "，也可留空由管理器添加。");
+            foreach (var child in prefab.GetComponentsInChildren<Transform>(true))
             {
-                UIBehaviour behaviour = behaviours[i];
-                if (behaviour == null) continue;
-                if (!(behaviour is Button) && !(behaviour is Toggle) && !(behaviour is Slider) &&
-                    !(behaviour is Dropdown) && !(behaviour is InputField) && !(behaviour is Scrollbar))
-                    continue;
-
-                string name = behaviour.gameObject.name;
-                counts.TryGetValue(name, out int count);
-                counts[name] = count + 1;
+                if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(child.gameObject) > 0)
+                    report.Error(panelType, path, "节点 “" + child.name + "” 存在丢失的脚本引用。");
             }
 
-            foreach (KeyValuePair<string, int> pair in counts)
-            {
-                if (pair.Value > 1)
-                {
-                    report.Warning(panelType, path,
-                        "预制体存在重名交互控件 “" + pair.Key + "”（" + pair.Value +
-                        " 个）；GetControl/TryGetControl 只会返回第一个，建议改名。");
-                }
-            }
+            UIAutoGenerator.CollectControls(prefab, (name, typeName) =>
+                report.Warning(panelType, path, "重名交互控件 “" + name + "” (" + typeName +
+                    ") 只能绑定第一个，请调整节点名称。"));
         }
 
         private static bool ShouldScanAssembly(Assembly assembly)

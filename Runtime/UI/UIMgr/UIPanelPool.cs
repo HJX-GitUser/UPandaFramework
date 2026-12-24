@@ -67,6 +67,9 @@ namespace UPandaGF
             GameObject instance = record.panel.gameObject;
             instance.transform.SetParent(root, false);
             instance.SetActive(false);
+            // 改父节点和禁用都会触发生命周期回调，回调可能清池或填满最后一个槽位。
+            if (!entries.TryGetValue(record.path, out var active) || !ReferenceEquals(stack, active) ||
+                stack.Count >= capacity) return false;
             stack.Push(instance);
             Returned++;
             return true;

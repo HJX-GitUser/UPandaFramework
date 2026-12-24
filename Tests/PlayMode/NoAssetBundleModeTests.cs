@@ -10,6 +10,62 @@ namespace UPandaGF.Tests
     /// <summary>仅使用 Resources 目录时的启动与加载回归。</summary>
     public class NoAssetBundleModeTests
     {
+#if UNITY_EDITOR
+        [Test]
+        public void EditorAssemblyLookupPreservesDottedName()
+        {
+            var go = new GameObject("EditorAssemblyLookup");
+            try
+            {
+                var loader = go.AddComponent<AssetsLoader>();
+                var expected = typeof(AssetsLoader).Assembly;
+                string name = expected.GetName().Name;
+                StringAssert.Contains(".", name);
+                foreach (string suffix in new[] { ".dll.bytes", ".dll", ".bytes", "", ".DLL.BYTES" })
+                {
+                    string path = "Assets/HotUpdate/" + name + suffix;
+                    var lookup = loader.LoadAssemblyAsync(path);
+                    Assert.IsTrue(lookup.IsCompleted, "Editor 只查找已加载程序集，无需等待资源加载");
+                    Assert.AreSame(expected, lookup.GetAwaiter().GetResult(), path);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+#endif
+
+        [UnityTest]
+        public IEnumerator RawTextAssetSurvivesTaskAndCallbackWithoutOwningALease()
+        {
+            const string path = "LogConsoleResourcesProbe";
+            var go = new GameObject("RawResourcesLoader");
+            var loader = go.AddComponent<AssetsLoader>();
+            try
+            {
+                yield return P1TestWait.For(loader.Init(AssetLoaddingMethod.NoAssetBundle, "", "", null));
+                var generic = loader.LoadAsync<TextAsset>(path);
+                yield return P1TestWait.For(generic);
+                Assert.IsTrue(generic.Result != null, "返回裸对象前不能卸载 TextAsset");
+                Assert.AreEqual("resources-probe", generic.Result.text.Trim());
+                var typed = loader.LoadAsync(path, typeof(TextAsset));
+                yield return P1TestWait.For(typed);
+                Assert.AreSame(generic.Result, typed.Result);
+                var callback = new TaskCompletionSource<TextAsset>();
+                loader.LoadAsync<TextAsset>(path, asset => callback.TrySetResult(asset));
+                yield return P1TestWait.For(callback.Task);
+                var lease = loader.AcquireAsync<TextAsset>(path);
+                yield return P1TestWait.For(lease);
+                lease.Result.Dispose();
+                yield return null;
+                Assert.AreEqual("resources-probe", callback.Task.Result.text.Trim());
+                Assert.AreEqual(0, ResourcesLoader.Instance.GetAssetsRefCount<TextAsset>(path));
+                Assert.AreEqual(0, ResourcesLoader.Instance.GetAssetsRefCount(path, typeof(TextAsset)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [UnityTest]
         public IEnumerator AssetsLoaderInitializesAndLoadsResourcesWithoutManifest()
         {

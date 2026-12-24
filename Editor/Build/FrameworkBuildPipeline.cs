@@ -228,33 +228,41 @@ namespace UPandaGF.GFEditor
             public string LoadAssetPath;
         }
 
-        /// <summary>
-        /// 构建 Player 前确认随包 AB 已生成：AB 模式下 LoadAssetPath 指向 StreamingAssets 内的目录，
-        /// 目录缺失或没有 .manifest 时直接报错，避免出包后才发现“Player 找不到 AB”。
-        /// <para>RemotePath 不检查本地目录；Editor 直读模式不要求 AB。</para>
-        /// </summary>
-        public static void ValidateAssetBundleOutput(UPGameRootConfig config)
+        /// <summary>按运行时实际读取的清单逐个核对随包文件。可传入导出目录做离线检查。</summary>
+        public static void ValidateAssetBundleOutput(UPGameRootConfig config, string streamingAssetsPath = null)
         {
             if (config == null || config.method != AssetLoaddingMethod.AssetBundle) return;
-            if (config.AssetAESConfig != null && config.AssetAESConfig.mainBundleLoadPath == ABLoadPath.RemotePath)
+            string root = streamingAssetsPath ?? Application.streamingAssetsPath;
+            var manifest = ReadBundledManifest(config, root);
+            if (manifest == null)
             {
-                Debug.Log("[FrameworkBuild] 主包来源为 RemotePath，跳过随包 AB 目录检查。");
+                Debug.LogWarning("[FrameworkBuild] 仅使用远程热更新清单，首次启动需要联网，无法预检远程清单中的依赖。");
                 return;
             }
-
-            string directory = Path.Combine(Application.streamingAssetsPath, config.LoadAssetPath ?? string.Empty);
-            if (!Directory.Exists(directory))
+            try { AssetReferenceValidation.ValidateBundledFiles(manifest, root, config.LoadAssetPath); }
+            catch (InvalidDataException e)
             {
-                throw new InvalidOperationException(
-                    "AssetBundle 产物目录不存在：" + directory
-                    + "\n请先为目标平台生成随包 AB。完整安装可在 UPandaGF → AB包工具 → AssetBundle Browser 中执行 Build All，"
-                    + "并确认目标平台与 bundleTarget=" + config.bundleTarget + " 一致。");
+                throw new InvalidOperationException($"请重新生成 {config.bundleTarget} 的 AssetBundle 和资源清单。{e.Message}", e);
             }
-            if (Directory.GetFiles(directory, "*.manifest", SearchOption.TopDirectoryOnly).Length == 0)
+        }
+
+        /// <summary>复用运行时解码和结构校验。仅远程主包且开启热更新时允许没有本地清单。</summary>
+        public static ABSourcesRelated ReadBundledManifest(UPGameRootConfig config, string streamingAssetsPath = null)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+            string path = Path.Combine(streamingAssetsPath ?? Application.streamingAssetsPath, "Data", AssetDataNames.assetData);
+            if (!File.Exists(path))
             {
-                throw new InvalidOperationException(
-                    "AssetBundle 产物目录中没有 .manifest：" + directory
-                    + "\n请重新构建并复制完整的目标平台 AB 和清单。");
+                if (config.enableAssetUpdate && config.AssetAESConfig?.mainBundleLoadPath == ABLoadPath.RemotePath) return null;
+                throw new InvalidOperationException("随包资源清单不存在：" + path + "。请先在 AB 包工具中生成清单。");
+            }
+            try
+            {
+                return AssetReferenceSerializer.Decode(VersionedDataSerializer.ReadFile(path), config.AssetAESConfig);
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException($"随包资源清单读取失败：{path}。请检查文件与 AES 配置。{e.Message}", e);
             }
         }
     }

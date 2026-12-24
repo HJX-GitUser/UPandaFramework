@@ -26,7 +26,7 @@ public sealed class SettingsLauncher : MonoBehaviour, IUIServiceConsumer
 }
 ```
 
-`UIManager` 仍保留 `ShowPanelAsync<T>`/`ShowPanel<T>`/`GetPanel<T>` 兼容入口，但内部已转到句柄/状态机。新代码优先 `OpenAsync` 并检查返回是否为 null。
+常规打开使用 `OpenAsync` 并检查空结果。需要在加载中切换页面时，用 `ui.BeginOpen(typeof(InventoryPanel), arg)` 立即取得本代次句柄。请求被拒绝返回 null，加载中可调用 `CloseAsync()`。同代次等待者共享一次加载，取消后都返回空。使用 `State` 区分加载失败（`Failed`）和主动关闭（`Closed`）。
 
 ## 2. 生命周期
 
@@ -189,7 +189,7 @@ public override void OnOpen(object panelArg = null)
 ```
 
 - `FocusFirst`/`Navigate`/`NavigateOrAdjust`/`Submit`/`Cancel`/`RememberFocus`/`RestoreFocus`；只接管自身子树，不抢其它面板焦点。
-- 导航器不直接读输入设备；面板把 `IInputService` 动作映射进来，同时适配旧 Input Manager 与新 Input System。
+- 使用 `UIFocusInputBinder` 将输入动作交给导航器。托管面板仅允许可交互的返回栈顶接收动作，同次按键不会穿透到下层。提交与调节前会复核控件是否可交互。
 - `UIManager.SetUiScale(1.25f)`（或 `UICanvasScale.Scale`/`Bind(FloatObservable)`）按反比换算 CanvasScaler 参考分辨率；与 `UISafeArea` 组合覆盖 0.8–1.3 缩放、刘海与 21:9。
 
 ### UI 相机与渲染管线
@@ -202,9 +202,10 @@ public override void OnOpen(object panelArg = null)
 
 - 菜单 **UPandaGF/UI/校验面板配置**：扫描运行时程序集里的 `BasePanel` 子类，检查 `[UILoadInfo]`、路径唯一性/格式、层级、Resources 预制体根 RectTransform、重名交互控件。
 - CI/批处理：`Tools/ci/validate-ui-panels.ps1` / `.sh`，或直接 `-executeMethod UPandaGF.GFEditor.UIPanelValidator.ValidateForCI`；EditMode 用例 `PackagePanelsPassValidation` 也会在 CI 中失败。
-- 菜单 **UPandaGF/UI/面板脚本生成器** 或 **GameObject/UPandaGF/UI/生成面板脚本**：生成 `partial BasePanel` + `[UILoadInfo]` + `OnAwake` 控件缓存 + `OnOpen/OnClose` + 可选事件桩；不再使用 `EditorApplication.update`，无残留编辑器回调。
-- 生成的脚本使用 `TryGetControl` 按 GameObject 名称取控件；请保证业务控件名唯一，重名时用 `UIPanelValidator` 发现。
-- 生成脚本固定 `using TMPro;`；若放在自定义 asmdef 中，需要给该 asmdef 添加 `Unity.TextMeshPro` 引用。
+- 通过 **UPandaGF/UI/面板脚本生成器** 或 **GameObject/UPandaGF/UI/生成面板脚本** 选择输出目录。业务代码放在首次创建的 `<类名>.cs`，生成器只会更新 `<类名>.Bindings.cs`。请保留两份文件的首行标记。与目标角色、完整类型名不符的同名文件会阻止生成。
+- 在 `OnOpen` 调用 `BindOpenEvents()`。可选择实现 `partial void OnButtonClick(string name)`、`OnValueChanged` 或 `OnEndEdit`，通过原节点名判断事件来源。增删按钮后重新生成绑定即可。业务代码直接使用的控件字段若已删除，请一并调整。
+- 脚本按节点名称与控件类型绑定，支持同一节点挂 Image 和 Button。嵌套面板单独处理，重名同类型只绑定首个。校验器会报告同名同类型交互控件、缺失脚本与根面板类型冲突。
+- 只有生成的字段使用 TMP 类型时才引入 `TMPro`。此时自定义 asmdef 需要添加 `Unity.TextMeshPro` 引用。
 
 ## 11. 兼容性检查清单
 
@@ -220,9 +221,9 @@ public override void OnOpen(object panelArg = null)
 
 ## 12. 已知限制
 
-- 旧 `panelDic` 仍为公开字段以兼容读取。0.9.9 起按路径读取请使用 `UIManager.OpenPanelsByPath`。按类型查询用 `GetPanel`，按层遍历或需要关闭面板时用 `GetOpenPanels` 获取快照。自 0.9.11 起，持有 `UIManager` 的高频查询可以使用 `CopyOpenPanelsTo(list, layer)` 复用列表。
+- 按路径读取使用 `UIManager.OpenPanelsByPath`，按类型查询用 `GetPanel`，按层遍历或关闭面板用 `GetOpenPanels` 获取快照。频繁查询可用 `CopyOpenPanelsTo(list, layer)` 复用列表。可写镜像 `panelDic` 和旧资源入口 `SetResourcesLoader` 已移除，资源服务通过 `Configure` 注入。
 - `UIPanelHandle` 关闭后 `Panel` 为 null；不要缓存 `Panel` 引用越过关闭。
 - HybridCLR 的 AOT 元数据/泛型注册仍由宿主启动流程负责；热更面板按 `RegisterPanels`/`RegisterPanel` 注册。
 - Input System-only 宿主仍需用 `InputSystemUIInputModule`（UIManager 会尝试替换旧模块）。
-- AssetBundle 预制体存在性不在编辑器校验器里检查，需在打包清单阶段验证。
+- AssetBundle 使用完整清单键，如 `Assets/UI/Demo.prefab`。项目配置 AssetBundle 且存在随包清单时按 `sourcesDic` 精确检查路径和大小写，无本地清单时仅提示跳过。
 - 宿主使用自定义 asmdef 显式引用 `UPandaGF.UI` 和实际使用的依赖。源码同步会覆盖目标包目录，请把业务改动留在宿主的独立目录。

@@ -73,12 +73,18 @@ namespace UPandaGF
             if (instance == null || panelType == null)
                 throw new ArgumentNullException(panelType == null ? nameof(panelType) : nameof(instance));
 
-            BasePanel existing = instance.GetComponent<BasePanel>();
-            if (existing != null)
+            using (UnityEngine.Pool.ListPool<BasePanel>.Get(out var attached))
             {
-                if (!panelType.IsInstanceOfType(existing))
-                    throw new InvalidOperationException("UI 预制体已挂载其他 BasePanel 类型：" + existing.GetType().Name);
-                return existing;
+                instance.GetComponents(attached);
+                if (attached.Count > 1)
+                    throw new InvalidOperationException("UI 预制体根节点只能挂载一个 BasePanel：" + instance.name);
+                if (attached.Count == 1)
+                {
+                    BasePanel existing = attached[0];
+                    if (existing.GetType() != panelType)
+                        throw new InvalidOperationException("UI 预制体已挂载其他 BasePanel 类型：" + existing.GetType().Name);
+                    return existing;
+                }
             }
 
             Component component = instance.GetComponent(panelType);

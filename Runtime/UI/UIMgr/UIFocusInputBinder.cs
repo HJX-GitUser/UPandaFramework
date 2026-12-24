@@ -5,8 +5,8 @@ namespace UPandaGF
     /// <summary>
     /// 把 <see cref="IInputService"/> 的 UI 上下文动作映射到 <see cref="UIFocusNavigator"/>：
     /// 方向键/摇杆移动焦点、Confirm 提交、Cancel 返回，并在按住方向时自动重复。
-    /// <para>框架只提供绑定组件而非全局输入路由：只有挂在面板/菜单根节点上的实例才会处理输入，
-    /// 避免多个面板抢焦点。挂载后由 <see cref="IGameServicesConsumer.Configure"/> 注入输入服务。</para>
+    /// <para>托管面板仅由当前返回栈顶接收输入，一次按键最多交给一个面板。
+    /// 挂载后由 <see cref="IGameServicesConsumer.Configure"/> 注入输入服务。</para>
     /// <para>默认动作名：NavigateVertical/NavigateHorizontal（UI 上下文轴）、Confirm、Cancel。</para>
     /// </summary>
     [DisallowMultipleComponent]
@@ -27,6 +27,7 @@ namespace UPandaGF
         [SerializeField] private string cancelAction = "Cancel";
 
         private IInputService input;
+        private BasePanel panel;
         private Vector2 lastDirection;
         private float nextRepeatTime;
 
@@ -35,16 +36,28 @@ namespace UPandaGF
         {
             input = services?.Input;
             if (navigator == null) ResolveNavigator();
+            if (navigator != null) panel = navigator.GetComponentInParent<BasePanel>(true);
         }
 
         private void Awake() => ResolveNavigator();
 
         private void Update()
         {
-            if (input == null || navigator == null) return;
+            if (input == null || navigator == null || !navigator.isActiveAndEnabled ||
+                (panel != null && !panel.CanReceiveFocusInput))
+            {
+                lastDirection = Vector2.zero;
+                return;
+            }
 
-            if (input.GetButtonDown(submitAction, InputContexts.UI)) navigator.Submit();
-            if (input.GetButtonDown(cancelAction, InputContexts.UI)) navigator.Cancel();
+            bool cancel = input.GetButtonDown(cancelAction, InputContexts.UI);
+            if (cancel || input.GetButtonDown(submitAction, InputContexts.UI))
+            {
+                if (panel != null && !panel.TryClaimFocusInput()) return;
+                if (cancel) navigator.Cancel();
+                else navigator.Submit();
+                return;
+            }
 
             float vertical = input.GetAxis(verticalAction, InputContexts.UI);
             float horizontal = input.GetAxis(horizontalAction, InputContexts.UI);
@@ -60,6 +73,7 @@ namespace UPandaGF
 
             bool first = lastDirection == Vector2.zero || direction != lastDirection;
             if (!first && Time.unscaledTime < nextRepeatTime) return;
+            if (panel != null && !panel.TryClaimFocusInput()) return;
 
             navigator.NavigateOrAdjust(direction);
             lastDirection = direction;

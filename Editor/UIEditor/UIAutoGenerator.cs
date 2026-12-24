@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.EventSystems;
 using UPandaGF.GFEditor;
 
 namespace UPandaGF
@@ -120,8 +120,7 @@ namespace UPandaGF
             scrollPos = EditorGUILayout.BeginScrollView(scrollPos);
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField("UI 面板脚本生成器", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("选择 UI 根节点后生成 partial BasePanel 脚本；" +
-                                    "控件用 TryGetControl 缓存，事件登记到 OpenEvents，关闭时自动释放。",
+            EditorGUILayout.HelpBox("业务脚本只创建一次。重新生成时只更新同名 .Bindings.cs 中的面板配置和控件绑定。",
                 MessageType.Info);
 
             EditorGUILayout.Space(8);
@@ -137,7 +136,7 @@ namespace UPandaGF
             settings.Pool = EditorGUILayout.Toggle("关闭后入池", settings.Pool);
             settings.Order = EditorGUILayout.IntField("同层排序", settings.Order);
             settings.GenerateBindCode = EditorGUILayout.Toggle("生成控件缓存", settings.GenerateBindCode);
-            settings.GenerateEventStubs = EditorGUILayout.Toggle("生成事件桩", settings.GenerateEventStubs);
+            settings.GenerateEventStubs = EditorGUILayout.Toggle("自动绑定交互事件", settings.GenerateEventStubs);
 
             EditorGUILayout.Space(6);
             if (GUILayout.Button("扫描选中节点", GUILayout.Height(24)) && Selection.activeGameObject != null)
@@ -146,7 +145,7 @@ namespace UPandaGF
                 detectedSummary = controls.Count + " 个控件：" +
                                   string.Join(", ", controls.Select(c => c.GameObjectName + "(" + c.TypeName + ")").ToArray());
                 if (string.IsNullOrEmpty(settings.LoadPath) || settings.LoadPath == "UI/UIWindow")
-                    settings.LoadPath = DeriveLoadPath(Selection.activeGameObject);
+                    settings.LoadPath = DeriveLoadPath(Selection.activeGameObject, settings.LoadMethod);
             }
             EditorGUILayout.LabelField("检测结果", detectedSummary);
 
@@ -181,179 +180,231 @@ namespace UPandaGF
                 return null;
             }
 
-            if (string.IsNullOrEmpty(settings.LoadPath)) settings.LoadPath = DeriveLoadPath(uiRoot);
-            List<UIAutoControl> controls = CollectControls(uiRoot);
-            string content = BuildScriptContent(settings, controls);
-            string path = SaveScriptFile(settings.ScriptName, content);
-            if (string.IsNullOrEmpty(path)) return null;
+            if (string.IsNullOrEmpty(settings.LoadPath) || settings.LoadPath == "UI/UIWindow")
+                settings.LoadPath = DeriveLoadPath(uiRoot, settings.LoadMethod);
+            if (string.IsNullOrEmpty(settings.LoadPath))
+            {
+                EditorUtility.DisplayDialog("生成面板脚本", "请选择预制体或填写 AssetBundle 清单中的完整路径。", "确定");
+                return null;
+            }
+            string directory = EditorUtility.OpenFolderPanel("选择面板脚本目录", Application.dataPath, "");
+            if (string.IsNullOrEmpty(directory)) return null;
+            string fullPath = Path.Combine(directory, settings.ScriptName + ".cs");
+            if (!EditorDestructiveGuard.IsInsideAssets(fullPath))
+            {
+                EditorUtility.DisplayDialog("生成面板脚本", "请选择 Assets 内的目录。", "确定");
+                return null;
+            }
+            bool created = !File.Exists(fullPath);
+            try { WriteScripts(directory, settings, CollectControls(uiRoot)); }
+            catch (Exception e)
+            {
+                EditorUtility.DisplayDialog("生成面板脚本失败", e.Message, "确定");
+                return null;
+            }
 
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-            EditorUtility.DisplayDialog("生成面板脚本",
-                "脚本已生成：\n" + path +
-                "\n\n下一步：\n1. 把组件挂到预制体根节点（或让 UIManager 按 Type 添加）。" +
-                "\n2. 确认 [UILoadInfo] 的资源路径与预制体位置一致。" +
-                "\n3. 运行 UPandaGF/UI/校验面板配置。", "确定");
+            string path = FileUtil.GetProjectRelativePath(fullPath.Replace('\\', '/'));
+            string bindingPath = Path.ChangeExtension(path, "Bindings.cs").Replace('\\', '/');
+            AssetDatabase.ImportAsset(bindingPath);
+            if (created) AssetDatabase.ImportAsset(path);
+            EditorUtility.DisplayDialog("生成面板脚本", (created ? "业务脚本已创建" : "已保留业务脚本") +
+                "\n" + path + "\n\n控件绑定已生成\n" + bindingPath +
+                "\n\n可在业务脚本中处理交互。请运行 UPandaGF/UI/校验面板配置。", "确定");
             return path;
         }
 
-        /// <summary>
-        /// 纯模板方法（供测试/工具复用）：根据设置与控件列表生成脚本内容。
-        /// 不读写文件、不依赖当前选择。
-        /// </summary>
-        public static string BuildScriptContent(UIAutoGeneratorSettings settings, IReadOnlyList<UIAutoControl> controls)
+        // 事件入口按参数类型固定。增删控件或关闭自动监听时，已有业务实现仍有相应的 partial 声明。
+        private static readonly string[] Hooks =
+        {
+            "OnButtonClick(string name)",
+            "OnValueChanged(string name, bool value)",
+            "OnValueChanged(string name, float value)",
+            "OnValueChanged(string name, int value)",
+            "OnEndEdit(string name, string value)"
+        };
+
+        /// <summary>无弹窗写入面板脚本。业务只创建一次，只允许更新本生成器为同一完整类名写出的绑定文件。</summary>
+        public static void WriteScripts(string directory, UIAutoGeneratorSettings settings,
+            IReadOnlyList<UIAutoControl> controls)
+        {
+            if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("请选择脚本目录。", nameof(directory));
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            if (!IsValidIdentifier(settings.ScriptName) ||
+                (!string.IsNullOrEmpty(settings.NamespaceName) && !IsValidNamespace(settings.NamespaceName)))
+                throw new ArgumentException("面板类名或命名空间不合法。", nameof(settings));
+
+            string business = Path.Combine(directory, settings.ScriptName + ".cs");
+            string bindings = Path.Combine(directory, settings.ScriptName + ".Bindings.cs");
+            // 两个目标都先核对，防止一个文件冲突时写出另一个孤立脚本。
+            CheckTarget(business, Marker(settings, false));
+            CheckTarget(bindings, Marker(settings, true));
+            string generated = BuildBindingsContent(settings, controls);
+            Directory.CreateDirectory(directory);
+            if (!File.Exists(business)) CreateScript(business, BuildBusinessContent(settings));
+            if (!File.Exists(bindings)) CreateScript(bindings, generated);
+            else if (File.ReadAllText(bindings) != generated)
+                File.WriteAllText(bindings, generated, new UTF8Encoding(false));
+        }
+
+        private static string Marker(UIAutoGeneratorSettings settings, bool bindings)
+        {
+            string type = string.IsNullOrEmpty(settings.NamespaceName) ? settings.ScriptName :
+                settings.NamespaceName + "." + settings.ScriptName;
+            return bindings ? "// <auto-generated by=\"UPandaGF.UI.Bindings\" type=\"" + type + "\" />" :
+                "// <UPandaGF.UI.Panel type=\"" + type + "\" />";
+        }
+
+        private static void CheckTarget(string path, string marker)
+        {
+            if (Directory.Exists(path) || (File.Exists(path) && File.ReadLines(path).FirstOrDefault() != marker))
+                throw new InvalidOperationException("同名文件缺少匹配的 UPanda 面板标记，已停止写入。\n" + path +
+                    "\n请检查类名和命名空间，或选择其他输出目录。");
+        }
+
+        private static void CreateScript(string path, string content)
+        {
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(file, new UTF8Encoding(false)))
+                writer.Write(content);
+        }
+
+        /// <summary>业务模板只在首次生成时写入，控件变化不会改写本文件。</summary>
+        public static string BuildBusinessContent(UIAutoGeneratorSettings settings)
+        {
+            var sb = BeginScript(settings, false, false, out string body);
+            sb.AppendLine(body + "public override void OnOpen(object panelArg = null)");
+            sb.AppendLine(body + "{");
+            sb.AppendLine(body + "    BindOpenEvents();");
+            sb.AppendLine(body + "    // 根据 panelArg 刷新显示。");
+            sb.AppendLine(body + "}");
+            sb.AppendLine();
+            sb.AppendLine(body + "public override void OnClose()");
+            sb.AppendLine(body + "{");
+            sb.AppendLine(body + "    // 停止计时器或试听。OpenEvents 由框架清理。");
+            sb.AppendLine(body + "}");
+            if (settings.GenerateEventStubs)
+            {
+                sb.AppendLine();
+                sb.AppendLine(body + "// name 是控件节点名。只保留需要的回调即可。");
+                foreach (string signature in Hooks)
+                    sb.AppendLine(body + "partial void " + signature + " { }");
+            }
+            return EndScript(sb, settings);
+        }
+
+        /// <summary>生成可独立刷新的面板特性、控件字段、缓存与本次打开的事件绑定。</summary>
+        public static string BuildBindingsContent(UIAutoGeneratorSettings settings, IReadOnlyList<UIAutoControl> controls)
+        {
+            controls = controls ?? Array.Empty<UIAutoControl>();
+            bool usesTmp = controls.Any(c => c.TypeName == "TextMeshProUGUI" ||
+                c.TypeName == "TMP_InputField" || c.TypeName == "TMP_Dropdown");
+            var sb = BeginScript(settings, true, usesTmp, out string body);
+            foreach (var control in controls)
+                sb.AppendLine(body + "[SerializeField] private " + control.TypeName + " " + control.FieldName + ";");
+
+            if (settings.GenerateBindCode)
+            {
+                sb.AppendLine();
+                sb.AppendLine(body + "protected override void OnAwake()");
+                sb.AppendLine(body + "{");
+                foreach (var control in controls)
+                {
+                    string name = Escape(control.GameObjectName);
+                    sb.AppendLine(body + "    TryGetControl(\"" + name + "\", out " + control.FieldName + ");");
+                    sb.AppendLine(body + "    if (" + control.FieldName + " == null)");
+                    sb.AppendLine(body + "        Debug.LogError(\"[" + settings.ScriptName + "] 找不到控件 “" +
+                                  name + "” (" + control.TypeName + ")\", this);");
+                }
+                sb.AppendLine(body + "}");
+            }
+            sb.AppendLine();
+            sb.AppendLine(body + "private void BindOpenEvents()");
+            sb.AppendLine(body + "{");
+            if (settings.GenerateEventStubs)
+            {
+                foreach (var control in controls)
+                {
+                    string listener = BuildListener(control);
+                    if (listener != null) sb.AppendLine(body + "    " + listener);
+                }
+            }
+            sb.AppendLine(body + "}");
+            sb.AppendLine();
+            foreach (string signature in Hooks)
+                sb.AppendLine(body + "partial void " + signature + ";");
+            return EndScript(sb, settings);
+        }
+
+        private static StringBuilder BeginScript(UIAutoGeneratorSettings settings, bool bindings, bool usesTmp,
+            out string body)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            controls = controls ?? Array.Empty<UIAutoControl>();
-            string className = settings.ScriptName;
-            bool hasNamespace = !string.IsNullOrEmpty(settings.NamespaceName);
-            string indent = hasNamespace ? "    " : "";
-            string inner = hasNamespace ? indent + "    " : "    ";
-
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("// <auto-generated>");
-            sb.AppendLine("// 由 UPandaGF/UI/面板脚本生成器生成于 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "。");
-            sb.AppendLine("// 建议只修改标记为 TODO 的部分；重新生成会覆盖本文件。");
-            sb.AppendLine("// </auto-generated>");
-            sb.AppendLine("using UnityEngine;");
-            sb.AppendLine("using UnityEngine.UI;");
-            sb.AppendLine("using TMPro;");
+            var sb = new StringBuilder();
+            sb.AppendLine(Marker(settings, bindings));
+            sb.AppendLine(bindings ? "// 自动生成的控件绑定。重新生成时会更新本文件。" :
+                "// 在此编写业务逻辑。请保留首行标记，重新生成时只更新同名 .Bindings.cs。");
             sb.AppendLine("using UPandaGF;");
+            if (bindings)
+            {
+                sb.AppendLine("using UnityEngine;");
+                sb.AppendLine("using UnityEngine.UI;");
+                if (usesTmp) sb.AppendLine("using TMPro;");
+            }
             sb.AppendLine();
-            if (hasNamespace)
+            string indent = string.Empty;
+            if (!string.IsNullOrEmpty(settings.NamespaceName))
             {
                 sb.AppendLine("namespace " + settings.NamespaceName);
                 sb.AppendLine("{");
+                indent = "    ";
             }
+            if (bindings) sb.AppendLine(indent + "[" + BuildLoadInfo(settings) + "]");
+            sb.AppendLine(indent + "public partial class " + settings.ScriptName + (bindings ? "" : " : BasePanel"));
+            sb.AppendLine(indent + "{");
+            body = indent + "    ";
+            return sb;
+        }
 
-            sb.AppendLine(inner + "/// <summary>");
-            sb.AppendLine(inner + "/// " + className + " 面板。");
-            sb.AppendLine(inner + "/// </summary>");
-            sb.AppendLine(inner + "[" + BuildLoadInfo(settings) + "]");
-            sb.AppendLine(inner + "public partial class " + className + " : BasePanel");
-            sb.AppendLine(inner + "{");
-            string body = inner + "    ";
-
-            if (controls.Count > 0)
-            {
-                sb.AppendLine(body + "#region 控件引用");
-                for (int i = 0; i < controls.Count; i++)
-                {
-                    UIAutoControl control = controls[i];
-                    sb.AppendLine(body + "[SerializeField] private " + control.TypeName + " " + control.FieldName + ";");
-                }
-                sb.AppendLine(body + "#endregion");
-                sb.AppendLine();
-            }
-
-            if (settings.GenerateBindCode)
-            {
-                sb.AppendLine(body + "protected override void OnAwake()");
-                sb.AppendLine(body + "{");
-                sb.AppendLine(body + "    AutoBindComponents();");
-                sb.AppendLine(body + "}");
-                sb.AppendLine();
-            }
-
-            sb.AppendLine(body + "public override void OnOpen(object panelArg = null)");
-            sb.AppendLine(body + "{");
-            sb.AppendLine(body + "    // TODO: 根据 panelArg 刷新显示；OpenEvents 在 OnClose 时自动释放。");
-            if (settings.GenerateEventStubs)
-            {
-                for (int i = 0; i < controls.Count; i++)
-                {
-                    string listener = BuildListener(controls[i]);
-                    if (!string.IsNullOrEmpty(listener)) sb.AppendLine(body + "    " + listener);
-                }
-            }
-            sb.AppendLine(body + "}");
-            sb.AppendLine();
-
-            sb.AppendLine(body + "public override void OnClose()");
-            sb.AppendLine(body + "{");
-            sb.AppendLine(body + "    // TODO: 停止本面板的计时器/试听等；事件与绑定由框架释放。");
-            sb.AppendLine(body + "}");
-            sb.AppendLine();
-
-            if (settings.GenerateBindCode)
-            {
-                sb.AppendLine(body + "/// <summary>从 BasePanel 的控件缓存取引用；不依赖层级路径。</summary>");
-                sb.AppendLine(body + "private void AutoBindComponents()");
-                sb.AppendLine(body + "{");
-                if (controls.Count == 0)
-                {
-                    sb.AppendLine(body + "    // 未发现可缓存的 UI 控件。");
-                }
-                else
-                {
-                    for (int i = 0; i < controls.Count; i++)
-                    {
-                        UIAutoControl control = controls[i];
-                        sb.AppendLine(body + "    TryGetControl(\"" + control.GameObjectName + "\", out " + control.FieldName + ");");
-                        sb.AppendLine(body + "    if (" + control.FieldName + " == null)");
-                        sb.AppendLine(body + "        Debug.LogError(\"[" + className + "] 找不到控件：" +
-                                      Escape(control.GameObjectName) + " (" + control.TypeName + ")\");");
-                    }
-                }
-                sb.AppendLine(body + "}");
-                sb.AppendLine();
-            }
-
-            if (settings.GenerateEventStubs)
-            {
-                for (int i = 0; i < controls.Count; i++)
-                {
-                    UIAutoControl control = controls[i];
-                    if (control.Event == UIAutoControlEvent.None) continue;
-                    string signature = BuildHandlerSignature(control);
-                    if (string.IsNullOrEmpty(signature)) continue;
-                    sb.AppendLine(body + "private void " + signature);
-                    sb.AppendLine(body + "{");
-                    sb.AppendLine(body + "    // TODO: 处理 " + Escape(control.GameObjectName) + " 的交互。");
-                    sb.AppendLine(body + "}");
-                    sb.AppendLine();
-                }
-            }
-
-            sb.AppendLine(inner + "}");
-            if (hasNamespace) sb.AppendLine("}");
+        private static string EndScript(StringBuilder sb, UIAutoGeneratorSettings settings)
+        {
+            if (!string.IsNullOrEmpty(settings.NamespaceName)) sb.AppendLine("    }");
+            sb.AppendLine("}");
             return sb.ToString();
         }
 
         /// <summary>从选中节点收集可绑定控件；跳过嵌套的其它 BasePanel 子树。</summary>
-        public static List<UIAutoControl> CollectControls(GameObject root)
+        public static List<UIAutoControl> CollectControls(GameObject root, Action<string, string> duplicate = null)
         {
-            List<UIAutoControl> result = new List<UIAutoControl>();
+            var result = new List<UIAutoControl>();
             if (root == null) return result;
-            HashSet<string> usedFields = new HashSet<string>();
-            HashSet<string> seenControls = new HashSet<string>();
-
-            Transform[] all = root.GetComponentsInChildren<Transform>(true);
-            for (int i = 0; i < all.Length; i++)
+            var usedFields = new HashSet<string>();
+            var seen = new HashSet<(string name, string type)>();
+            var warned = new HashSet<(string name, string type)>();
+            foreach (var component in root.GetComponentsInChildren<UIBehaviour>(true))
             {
-                Transform child = all[i];
-                if (child == null || child == root.transform) continue;
-                BasePanel owner = child.GetComponentInParent<BasePanel>();
+                if (component == null) continue;
+                var type = component.GetType();
+                if ((type.Namespace != "UnityEngine.UI" && type.Namespace != "TMPro") ||
+                    !SupportedTypes.Contains(type.Name)) continue;
+                var owner = component.GetComponentInParent<BasePanel>(true);
                 if (owner != null && owner.gameObject != root) continue;
 
-                Component[] components = child.GetComponents<Component>();
-                for (int j = 0; j < components.Length; j++)
+                string name = component.gameObject.name;
+                var key = (name, type.Name);
+                var interaction = ResolveEvent(type.Name);
+                if (!seen.Add(key))
                 {
-                    Component component = components[j];
-                    if (component == null) continue;
-                    string typeName = component.GetType().Name;
-                    if (!SupportedTypes.Contains(typeName)) continue;
-                    // TryGetControl 只按名称+类型取第一个；同名同类型的重复控件无法区分，跳过以免生成永远绑定到同一个控件的字段。
-                    if (!seenControls.Add(child.name + "|" + typeName)) continue;
-
-                    UIAutoControl control = new UIAutoControl
-                    {
-                        TypeName = typeName,
-                        GameObjectName = child.name,
-                        FieldName = BuildFieldName(child.name, typeName, usedFields),
-                        Event = ResolveEvent(typeName)
-                    };
-                    result.Add(control);
+                    if (interaction != UIAutoControlEvent.None && duplicate != null && warned.Add(key))
+                        duplicate(name, type.Name);
+                    continue;
                 }
+                result.Add(new UIAutoControl
+                {
+                    TypeName = type.Name,
+                    GameObjectName = name,
+                    FieldName = BuildFieldName(name, type.Name, usedFields),
+                    Event = interaction
+                });
             }
             return result;
         }
@@ -377,37 +428,17 @@ namespace UPandaGF
 
         private static string BuildListener(UIAutoControl control)
         {
-            string handler = BuildHandlerName(control);
-            if (string.IsNullOrEmpty(handler)) return null;
-            return "OpenEvents.Listen(" + control.FieldName + "." + GetUnityEventName(control.Event) +
-                   ", " + handler + ");";
-        }
-
-        private static string BuildHandlerName(UIAutoControl control)
-        {
             if (control.Event == UIAutoControlEvent.None) return null;
-            string property = char.ToUpperInvariant(control.FieldName[0]) + control.FieldName.Substring(1);
+            string name = "\"" + Escape(control.GameObjectName) + "\"";
+            string callback;
             switch (control.Event)
             {
-                case UIAutoControlEvent.Click: return "On" + property + "Click";
-                case UIAutoControlEvent.StringEndEdit: return "On" + property + "EndEdit";
-                default: return "On" + property + "ValueChanged";
+                case UIAutoControlEvent.Click: callback = "() => OnButtonClick(" + name + ")"; break;
+                case UIAutoControlEvent.StringEndEdit: callback = "value => OnEndEdit(" + name + ", value)"; break;
+                default: callback = "value => OnValueChanged(" + name + ", value)"; break;
             }
-        }
-
-        private static string BuildHandlerSignature(UIAutoControl control)
-        {
-            string name = BuildHandlerName(control);
-            if (string.IsNullOrEmpty(name)) return null;
-            switch (control.Event)
-            {
-                case UIAutoControlEvent.Click: return name + "()";
-                case UIAutoControlEvent.BoolChanged: return name + "(bool value)";
-                case UIAutoControlEvent.FloatChanged: return name + "(float value)";
-                case UIAutoControlEvent.IntChanged: return name + "(int value)";
-                case UIAutoControlEvent.StringEndEdit: return name + "(string value)";
-                default: return null;
-            }
+            return "if (" + control.FieldName + " != null) OpenEvents.Listen(" +
+                   control.FieldName + "." + GetUnityEventName(control.Event) + ", " + callback + ");";
         }
 
         private static string GetUnityEventName(UIAutoControlEvent controlEvent)
@@ -453,9 +484,11 @@ namespace UPandaGF
             return candidate;
         }
 
-        private static string DeriveLoadPath(GameObject root)
+        private static string DeriveLoadPath(GameObject root, AssetLoadMethod method)
         {
             string assetPath = AssetDatabase.GetAssetPath(root);
+            if (string.IsNullOrEmpty(assetPath)) assetPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root);
+            if (method == AssetLoadMethod.AssetBundle) return assetPath;
             if (!string.IsNullOrEmpty(assetPath))
             {
                 int index = assetPath.IndexOf("/Resources/", StringComparison.Ordinal);
@@ -468,26 +501,10 @@ namespace UPandaGF
             return "UI/" + (root != null ? root.name : "UIWindow");
         }
 
-        private static string SaveScriptFile(string fileName, string content)
-        {
-            string path = EditorUtility.SaveFilePanel("保存面板脚本", "Assets/Scripts/UI", fileName, "cs");
-            if (string.IsNullOrEmpty(path)) return null;
-            if (!EditorDestructiveGuard.IsInsideAssets(path))
-            {
-                Debug.LogError("[UIAutoGenerator] 请将脚本保存在 Assets 目录内。");
-                return null;
-            }
-            if (!EditorDestructiveGuard.ConfirmOverwrite("覆盖 UI 脚本", path)) return null;
-
-            EditorAssetPathUtility.EnsureAbsoluteDirectoryForFile(path);
-            File.WriteAllText(path, content, new UTF8Encoding(false));
-            return "Assets" + path.Substring(Application.dataPath.Length);
-        }
-
         private static bool IsValidIdentifier(string value)
         {
             return !string.IsNullOrEmpty(value) &&
-                   Regex.IsMatch(value, @"^[A-Za-z_][A-Za-z0-9_]*$") &&
+                   Regex.IsMatch(value, @"^[A-Za-z_][A-Za-z0-9_]*\z") &&
                    !Keywords.Contains(value);
         }
 
@@ -501,7 +518,9 @@ namespace UPandaGF
 
         private static string Escape(string value)
         {
-            return (value ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return (value ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t")
+                .Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
         }
     }
 

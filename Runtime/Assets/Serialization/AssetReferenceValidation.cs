@@ -20,6 +20,27 @@ namespace UPandaGF
                     || string.IsNullOrEmpty(pair.Value.bundleName) || !data.bundleInfo.ContainsKey(pair.Value.bundleName))
                     throw new InvalidDataException("AB 清单资源引用无效：" + pair.Key);
         }
+        /// <summary>对已解码清单核对本地随包文件。远端和持久目录由各自的加载流程负责。</summary>
+        public static void ValidateBundledFiles(ABSourcesRelated data, string streamingAssetsPath, string relativeRoot)
+        {
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            string directory = AssetLocation.Combine(streamingAssetsPath, relativeRoot);
+            Check(data.mainBundleInfo);
+            foreach (var bundle in data.bundleInfo.Values) Check(bundle);
+
+            void Check(AssetBundleLoadInfo bundle)
+            {
+                if (bundle.loadPath != ABLoadPath.StreamingAssetsPath) return;
+                string path = AssetLocation.Combine(directory, bundle.bundleName);
+                var file = new FileInfo(path);
+                if (!file.Exists) throw new InvalidDataException("随包文件不存在：" + path);
+                long size = file.Length;
+                // 未记录大小的清单仍需检查空文件。
+                if (size == 0 || (bundle.size > 0 && size != bundle.size))
+                    throw new InvalidDataException($"随包文件大小异常：{path}（实际 {size} 字节，清单 {bundle.size} 字节）");
+            }
+        }
+
         private static void Bundle(AssetBundleLoadInfo bundle)
         {
             if (bundle == null || string.IsNullOrWhiteSpace(bundle.bundleName) || bundle.size < 0 || !Enum.IsDefined(typeof(ABLoadPath), bundle.loadPath))

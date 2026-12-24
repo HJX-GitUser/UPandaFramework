@@ -45,7 +45,7 @@ namespace UPandaGF
         private const long MiB = 1024 * 1024;
         private const string OwnerPrefix = "UPANDA_HOTUPDATE_STAGE:1\n";
         private readonly object ioSync = new object(), closeSync = new object();
-        private readonly string persistent, control, bundleRoot, indexPath, stageRoot, recovery;
+        private readonly string persistent, control, bundleRoot, relativeRoot, indexPath, stageRoot, recovery;
         private readonly string rootId;
         private readonly HotUpdateSettings settings;
         private readonly Func<string, long?> availableSpace;
@@ -76,6 +76,7 @@ namespace UPandaGF
             if (string.IsNullOrWhiteSpace(relativeBundleRoot) || Path.IsPathRooted(relativeBundleRoot) || relativeBundleRoot.Contains(":")) throw new InvalidDataException("资源根路径必须是相对路径");
             bundleRoot = Path.GetFullPath(Path.Combine(persistent, relativeBundleRoot.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
             if (!Within(bundleRoot, persistent)) throw new InvalidDataException("资源根路径越界");
+            relativeRoot = relativeBundleRoot;
             control = Path.Combine(persistent, "AssetBundles"); recovery = Path.Combine(control, ".update-recovery");
             rootId = HashBytes(Encoding.UTF8.GetBytes(Path.DirectorySeparatorChar == '\\' ? bundleRoot.ToUpperInvariant() : bundleRoot)).Substring(0, 32);
             indexPath = Path.Combine(control, ".update-state", rootId, "ledger.data");
@@ -167,9 +168,12 @@ namespace UPandaGF
                 return local;
             });
         }
-        public async Task<HotUpdatePlan> PrepareAsync(AssetBundleClassificationWindowConfig aes, ABSourcesRelated bundled)
-        { await RefreshSpace().ConfigureAwait(!PlatformStorage.SupportsBackgroundThreads); return await PrepareCoreAsync(aes, bundled).ConfigureAwait(!PlatformStorage.SupportsBackgroundThreads); }
-        private Task<HotUpdatePlan> PrepareCoreAsync(AssetBundleClassificationWindowConfig aes, ABSourcesRelated bundled)
+        public async Task<HotUpdatePlan> PrepareAsync(AssetBundleClassificationWindowConfig aes, ABSourcesRelated bundled, string streamingAssetsPath = null)
+        {
+            await RefreshSpace().ConfigureAwait(!PlatformStorage.SupportsBackgroundThreads);
+            return await PrepareCoreAsync(aes, bundled, streamingAssetsPath).ConfigureAwait(!PlatformStorage.SupportsBackgroundThreads);
+        }
+        private Task<HotUpdatePlan> PrepareCoreAsync(AssetBundleClassificationWindowConfig aes, ABSourcesRelated bundled, string streamingAssetsPath)
         {
             return Work(() =>
             {
@@ -177,6 +181,9 @@ namespace UPandaGF
                 var clock = Stopwatch.StartNew(); Check(StagedManifestPath);
                 byte[] bytes = VersionedDataSerializer.ReadFile(StagedManifestPath);
                 var remote = AssetReferenceSerializer.Decode(bytes, aes);
+                // 远端清单不能要求本安装包里缺失的文件。APK 和 URL 资源不走本地文件系统。
+                if (!string.IsNullOrEmpty(streamingAssetsPath) && !AssetLocation.IsUrl(streamingAssetsPath))
+                    AssetReferenceValidation.ValidateBundledFiles(remote, streamingAssetsPath, relativeRoot);
                 var next = Clone(state); var ownedFiles = next.owned.ToDictionary(item => item.name, StringComparer.OrdinalIgnoreCase); var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var changes = new List<HotUpdateBundle>(); var current = Persistent(remote).ToList();
                 foreach (var info in current)

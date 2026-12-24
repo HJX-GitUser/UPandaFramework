@@ -69,6 +69,33 @@ public class HotUpdateRegressionTests
         float end = Time.realtimeSinceStartup + 20; while (!task.IsCompleted && Time.realtimeSinceStartup < end) yield return null;
         Assert.IsTrue(task.IsCompleted, "异步工作未结束"); if (task.IsFaulted) throw task.Exception;
     }
+    [Test] public void MissingBundledDependencyRejectsUpdateAndKeepsPreviousManifest()
+    {
+        var original = Bytes(12);
+        Commit(("one", original));
+        string streaming = Path.Combine(directory, "StreamingAssets");
+        Write(Path.Combine(streaming, Root, "Main"), Bytes(1));
+        var remote = Manifest(("one", Bytes(16)));
+        remote.bundleInfo["missing"] = new AssetBundleLoadInfo { bundleName = "missing", loadPath = ABLoadPath.StreamingAssetsPath };
+        var store = Open();
+        Done(store.BeginStageAsync());
+        File.WriteAllBytes(store.StagedManifestPath, AssetReferenceSerializer.Encode(remote));
+        var error = Assert.Throws<InvalidDataException>(() => Result(store.PrepareAsync(null, Manifest(), streaming)));
+        StringAssert.Contains("missing", error.Message);
+        Assert.IsFalse(store.Statistics.committed);
+        Assert.AreEqual(Md5(original), Result(store.ReadLocalAsync(null, true)).bundleInfo["one"].md5);
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(Bundle("one")));
+    }
+    [TestCase("jar:file:///game.apk!/assets")]
+    [TestCase("https://example.invalid/StreamingAssets")]
+    public void NonFileStreamingAssetsSkipLocalFileChecks(string streaming)
+    {
+        var store = Open();
+        Done(store.BeginStageAsync());
+        File.WriteAllBytes(store.StagedManifestPath, AssetReferenceSerializer.Encode(Manifest()));
+        var plan = Result(store.PrepareAsync(null, Manifest(), streaming));
+        Assert.AreEqual("Main", plan.Manifest.mainBundleInfo.bundleName);
+    }
     [Test] public void NewVersionCommitsBundlesLedgerAndManifestTogether()
     {
         var data = Bytes(100); Commit(("one", data));

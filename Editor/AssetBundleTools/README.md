@@ -17,6 +17,8 @@ Configure 校验同一包的各个 Variant 时，会合并单独指定的文件�
 2. 在 Build Set 中确认目标平台和输出目录，使用 `Build All` 构建整套包。Unity 主包的名称取输出目录最后一级，例如 `AssetBundles/Android/Android`。
 3. 检查主包与各包的 `loadPath`，把随包文件放进 `Assets/StreamingAssets/<LoadAssetPath>/`。`Build All` 后分类面板会刷新并生成清单，也可用「更新配置」重生成。清单位置是 `Assets/StreamingAssets/Data/assetData.assetref`。只登记工具确认已构建的包，主包缺失时跳过写入并保留旧清单。
 4. 检查 `assetData.assetref` 和 Unity 主包来自同一批产物。特别是右键单包构建或只构建依赖子集后，目标目录可能同时留有旧包。发布前以全量构建产物重新核对依赖。
+
+在 `UPandaGF → 框架 → 校验启动配置` 可提前运行与构建相同的随包文件检查。AssetBundle 模式按运行时配置解码 `StreamingAssets/Data/assetData.assetref`，逐个检查来源为 `StreamingAssetsPath` 的主包和依赖包是否存在、非空及大小是否与清单一致。只有远程主包且启用热更新时允许缺少本地清单，这时会提示首次启动需要联网。即便主包在远端，已有清单中的随包文件也要齐全。该检查不下载远程资源，也不验证文件内容或 Unity 包内部的对象。
 5. 在 `UPGameRoot` 使用 AssetBundle 模式。确认 `bundleTarget`、`LoadAssetPath`、`remoteURL` 和 AES 选项与这次产物相符。先在目标平台验证关闭热更时的随包启动，再验证启用热更的配置。
 
 [构建与分类](AssetEditor/AssetBundleClassificationWindow.cs) · [AssetDatabase 数据源](AssetEditor/AssetBundleDataSource/AssetDatabaseABDataSource.cs) · [根配置](../../Runtime/Composition/GameRoot/README.md)

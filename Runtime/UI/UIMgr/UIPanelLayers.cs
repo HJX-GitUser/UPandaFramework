@@ -126,7 +126,7 @@ namespace UPandaGF
         }
 
         // 遍历期间没有用户回调。句柄只保存所属管理器和代次，不持有池中面板实例。
-        internal void CopyHandles(UIManager owner, List<UIPanelHandle> destination, E_UI_Layer? layer)
+        internal void CopyHandles(List<UIPanelHandle> destination, E_UI_Layer? layer)
         {
             destination.Clear();
             for (int index = 0; index < layerStacks.Length; index++)
@@ -137,9 +137,6 @@ namespace UPandaGF
                 {
                     PanelRecord record = stack[i];
                     if (record == null || record.panel == null) continue;
-                    if (record.snapshotHandle == null)
-                        record.snapshotHandle = new UIPanelHandle(owner, record.path, record.panelType,
-                            record.layer, record.generation);
                     destination.Add(record.snapshotHandle);
                 }
             }

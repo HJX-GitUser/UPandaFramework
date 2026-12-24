@@ -12,7 +12,7 @@
  * 【资源归属】每个已加载场景对应一个 LifetimeScope；场景包凭据挂在作用域上，
  *   由 SceneManager.sceneUnloaded 触发释放 —— “场景卸载”就等于“归还该场景占用的资源”。
  *
- * 【取消的边界】取消只停止“等待与进度上报”，<b>不会撤销已经提交给 Unity 的原生加载</b>；
+ * 【取消的边界】提交前取消会跳过原生操作；提交后取消只停止等待与进度上报，
  *   原生加载产生的场景与资源仍会被正确登记并最终释放，不会泄漏。
  * ========================================================================================== */
 
@@ -47,7 +47,8 @@ namespace UPandaGF
     {
         /// <summary>加载场景并返回加载完成的场景。<paramref name="progress"/> 收到 0..1 的归一化进度，可为 null。</summary>
         Task<Scene> LoadAsync(string path, LoadSceneMode mode, Action<float> progress);
-        Task UnloadAsync(Scene scene);
+        /// <summary>原生卸载已受理时立即调用 accepted，完成后结束任务。拒绝卸载时直接抛错，不能通知受理。</summary>
+        Task UnloadAsync(Scene scene, Action accepted);
     }
 
     /// <summary>
@@ -80,10 +81,11 @@ namespace UPandaGF
             throw new InvalidOperationException("未找到刚刚完成加载的场景：" + path);
         }
 
-        public async Task UnloadAsync(Scene scene)
+        public async Task UnloadAsync(Scene scene, Action accepted)
         {
             var operation = SceneManager.UnloadSceneAsync(scene);
             if (operation == null) throw new InvalidOperationException("Unity 未创建场景卸载操作。");
+            accepted();
             while (!operation.isDone) await Task.Yield();
         }
     }
@@ -189,7 +191,7 @@ namespace UPandaGF
         /// </summary>
         /// <param name="path">场景路径或名称。AB 模式下应是清单里登记的完整路径（如 Assets/Scenes/GameScene.unity）。</param>
         /// <param name="mode">Single 会替换当前场景，Additive 叠加。</param>
-        /// <param name="token">只取消本次等待与后续进度上报；<b>不能撤销已提交给 Unity 的原生加载</b>。</param>
+        /// <param name="token">提交前可阻止加载；提交后仅取消等待和后续进度上报。</param>
         /// <param name="timeoutSeconds">大于 0 时超时取消本次等待；同样不撤销原生加载。</param>
         /// <param name="progress">仅本请求的进度回调，可与全局 <see cref="Progress"/> 同时使用。</param>
         public Task<Scene> LoadAsync(string path, LoadSceneMode mode = LoadSceneMode.Single, CancellationToken token = default, float timeoutSeconds = 0, Action<SceneTransitionProgress> progress = null)
@@ -238,9 +240,12 @@ namespace UPandaGF
                 await gate.WaitAsync(token); acquiredGate = true;
                 token.ThrowIfCancellationRequested();
                 Report(id, path, SceneTransitionPhase.Preparing, 0);
+                token.ThrowIfCancellationRequested();
                 if (assets != null) assetLease = await assets.PrepareSceneAsync(path, token);
                 token.ThrowIfCancellationRequested();
                 Report(id, path, SceneTransitionPhase.Loading, 0);
+                // 进度监听可同步取消或关闭服务。Single 模式一旦提交就无法撤销切场景。
+                token.ThrowIfCancellationRequested();
                 var scene = await backend.LoadAsync(path, mode, progress => {
                     // 取消之后不再上报进度，避免加载界面在取消后又回弹。
                     if (!token.IsCancellationRequested) Report(id, path, SceneTransitionPhase.Loading, progress);
@@ -256,7 +261,12 @@ namespace UPandaGF
             catch (OperationCanceledException) { Report(id, path, SceneTransitionPhase.Canceled, 0); throw; }
             catch (Exception) { Report(id, path, SceneTransitionPhase.Failed, 0); throw; }
             // lease 交给场景作用域后会置 null，不会在这里被误释放；准备成功但加载失败时由这里兜底归还。
-            finally { requestProgress.Remove(id); assetLease?.Dispose(); if (acquiredGate) gate.Release(); }
+            finally
+            {
+                requestProgress.Remove(id);
+                try { assetLease?.Dispose(); }
+                finally { if (acquiredGate) gate.Release(); }
+            }
         }
         /// <summary>
         /// 卸载场景。与加载共用同一个闸门，所以会排在已有加载之后执行。
@@ -281,11 +291,13 @@ namespace UPandaGF
             try
             {
                 token.ThrowIfCancellationRequested();
-                // 先 Cancel 让作用域里的订阅、计时器停下；Dispose（真正还资源）留到原生卸载之后再执行。
-                if (scopes.TryGetValue(scene.handle, out var scope))
-                    try { scope.Cancel(); } catch (Exception e) { Debug.LogException(e); }
-                // 资源凭据直到原生卸载完成再释放；卸载期间场景自己的对象仍可读取资源。
-                await backend.UnloadAsync(scene);
+                // Cancel 不可逆。Unity 受理后再停掉场景任务，拒绝时保留原作用域及全部租约。
+                await backend.UnloadAsync(scene, () =>
+                {
+                    if (scopes.TryGetValue(scene.handle, out var scope))
+                        try { scope.Cancel(); } catch (Exception e) { Debug.LogException(e); }
+                });
+                // sceneUnloaded 通常已回收资源，测试后端等未发事件时由这里兜底。
                 OnSceneUnloaded(scene);
             }
             finally { gate.Release(); }

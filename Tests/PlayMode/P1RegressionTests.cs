@@ -393,13 +393,20 @@ public class P1SceneCoordinationTests
     private sealed class Backend : ISceneBackend
     {
         public readonly List<TaskCompletionSource<Scene>> Loads = new List<TaskCompletionSource<Scene>>();
+        public bool RejectUnload;
+        public Action AfterUnloadAccepted;
         public Task<Scene> LoadAsync(string path, LoadSceneMode mode, Action<float> progress)
         {
             var pending = new TaskCompletionSource<Scene>(); Loads.Add(pending); progress(.5f); return pending.Task;
         }
-        public async Task UnloadAsync(Scene scene)
+        public async Task UnloadAsync(Scene scene, Action accepted)
         {
-            var native = SceneManager.UnloadSceneAsync(scene); while (native != null && !native.isDone) await Task.Yield();
+            if (RejectUnload) throw new InvalidOperationException("拒绝卸载");
+            var native = SceneManager.UnloadSceneAsync(scene);
+            if (native == null) throw new InvalidOperationException("未创建卸载操作");
+            accepted();
+            AfterUnloadAccepted?.Invoke();
+            while (!native.isDone) await Task.Yield();
         }
     }
     private sealed class Provider : ISceneAssetProvider
@@ -422,6 +429,66 @@ public class P1SceneCoordinationTests
         yield return P1TestWait.For(service.ShutdownAsync());
         foreach (var scene in created) if (scene.IsValid() && scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
         created.Clear();
+    }
+    [UnityTest] public IEnumerator CancelAtLoadingStartReleasesPreparedLeaseWithoutNativeLoad()
+    {
+        using (var cts = new CancellationTokenSource())
+        {
+            var load = service.LoadAsync("Cancel", token: cts.Token, progress: p =>
+            {
+                if (p.Phase == SceneTransitionPhase.Loading && p.Progress == 0) cts.Cancel();
+            });
+            yield return P1TestWait.For(load);
+            Assert.IsTrue(load.IsCanceled);
+            Assert.AreEqual(0, backend.Loads.Count);
+            Assert.AreEqual(1, provider.Held);
+            Assert.AreEqual(1, provider.Released);
+        }
+    }
+    [UnityTest] public IEnumerator ShutdownAtLoadingStartSkipsNativeLoad()
+    {
+        Task stop = null;
+        service.Progress += p =>
+        {
+            if (p.Phase == SceneTransitionPhase.Loading && p.Progress == 0) stop = service.ShutdownAsync();
+        };
+        var load = service.LoadAsync("Shutdown");
+        yield return P1TestWait.For(load);
+        Assert.IsTrue(load.IsCanceled);
+        Assert.AreEqual(0, backend.Loads.Count);
+        Assert.IsNotNull(stop);
+        yield return P1TestWait.For(stop);
+        Assert.IsFalse(stop.IsFaulted);
+        Assert.AreEqual(1, provider.Released);
+    }
+    [UnityTest] public IEnumerator RejectedUnloadKeepsScopeUntilRetryIsAcceptedAndCompleted()
+    {
+        var load = service.LoadAsync("Retry", LoadSceneMode.Additive);
+        yield return Until(() => backend.Loads.Count == 1);
+        var scene = Create();
+        backend.Loads[0].SetResult(scene);
+        yield return P1TestWait.For(load);
+        var scope = service.GetScope(scene);
+        backend.RejectUnload = true;
+        var rejected = service.UnloadAsync(scene);
+        yield return P1TestWait.For(rejected);
+        Assert.IsInstanceOf<InvalidOperationException>(rejected.Exception?.GetBaseException());
+        Assert.AreSame(scope, service.GetScope(scene));
+        Assert.IsFalse(scope.Token.IsCancellationRequested);
+        Assert.AreEqual(0, provider.Released);
+        int released = 0;
+        scope.Own(new DisposableAction(() => released++));
+        bool canceledBeforeRelease = false;
+        backend.RejectUnload = false;
+        backend.AfterUnloadAccepted = () => canceledBeforeRelease =
+            scope.Token.IsCancellationRequested && !scope.IsDisposed && provider.Released == 0 && released == 0;
+        var retry = service.UnloadAsync(scene);
+        yield return P1TestWait.For(retry);
+        Assert.IsFalse(retry.IsFaulted, retry.Exception?.ToString());
+        Assert.IsTrue(canceledBeforeRelease);
+        Assert.IsTrue(scope.IsDisposed);
+        Assert.AreEqual(1, provider.Released);
+        Assert.AreEqual(1, released);
     }
     [UnityTest] public IEnumerator CancelingNativeWaitDoesNotStartNextRequestEarly()
     {
@@ -524,6 +591,63 @@ public class P1ResourceIntegrationTests
         Assert.IsTrue(ABLoadMgr.Instance.IsInitialized);
     }
     private static bool Loaded(string name) => AssetBundle.GetAllLoadedAssetBundles().Any(x => x.name == name);
+    [UnityTest] public IEnumerator ConcurrentAssetLoadsShareNativeWorkAndCancelIndependently()
+    {
+        yield return Initialize(); var manager = ABLoadMgr.Instance;
+        const ABLoadPath path = ABLoadPath.PersistentDataPath;
+        var bundle = manager.AcquireBundleAsync("audit_target", path);
+        yield return P1TestWait.For(bundle);
+        Assert.IsNotNull(bundle.Result);
+        using (var cts = new CancellationTokenSource())
+        {
+            var first = AssetService.WaitForLeaseAsync(manager.AcquireAsync<GameObject>("audit_target", "Box", path), cts.Token);
+            var second = manager.AcquireAsync<GameObject>("audit_target", "Box", path);
+            Assert.AreEqual(1, manager.GetDiagnostics().PendingAssets);
+            cts.Cancel();
+            bundle.Result.Dispose();
+            yield return P1TestWait.For(first);
+            yield return P1TestWait.For(second);
+            Assert.IsTrue(first.IsCanceled);
+            Assert.IsNotNull(second.Result);
+            yield return null;
+            Assert.AreEqual(1, manager.GetLeaseCount("audit_shared"));
+            second.Result.Dispose();
+            Assert.IsFalse(Loaded("audit_target"));
+            Assert.IsFalse(Loaded("audit_shared"));
+        }
+    }
+    [UnityTest] public IEnumerator UnrelatedLoadDoesNotDelayIdleBundleCollection()
+    {
+        yield return Initialize(); var manager = ABLoadMgr.Instance;
+        File.Copy(Path.Combine(fixtures.bundleDirectory, "audit_external"), Path.Combine(folder, "audit_external"));
+        var first = manager.AcquireBundleAsync("audit_target", ABLoadPath.PersistentDataPath);
+        yield return P1TestWait.For(first);
+        Task<AssetLease<AssetBundle>> other;
+        // 用文件门禁固定在途窗口，不依赖机器读盘速度。
+        using (var pause = HotUpdateFileGate.TryMaintenance())
+        {
+            Assert.IsNotNull(pause);
+            other = manager.AcquireBundleAsync("audit_external", ABLoadPath.PersistentDataPath);
+            Assert.IsFalse(other.IsCompleted);
+            first.Result.Dispose();
+            Assert.IsFalse(Loaded("audit_target"));
+            Assert.IsFalse(Loaded("audit_shared"));
+        }
+        yield return P1TestWait.For(other);
+        Assert.IsNotNull(other.Result);
+        other.Result.Dispose();
+    }
+    [UnityTest] public IEnumerator MissingLegacyAssetLeavesNoPermanentPins()
+    {
+        yield return Initialize(); var manager = ABLoadMgr.Instance;
+        var missing = manager.LoadResAsync<GameObject>("audit_target", "P1DoesNotExist", ABLoadPath.PersistentDataPath);
+        yield return P1TestWait.For(missing);
+        Assert.IsNull(missing.Result);
+        Assert.AreEqual(0, manager.GetDiagnostics().LegacyPins);
+        Assert.AreEqual(0, manager.GetLeaseCount("audit_target"));
+        Assert.AreEqual(0, manager.GetLeaseCount("audit_shared"));
+        Assert.IsFalse(Loaded("audit_target"));
+    }
     [UnityTest] public IEnumerator TwoManagedHoldersProtectTargetAndSharedDependencyUntilLastRelease()
     {
         yield return Initialize(); var manager = ABLoadMgr.Instance;

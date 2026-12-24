@@ -96,17 +96,31 @@ public class ResourcesLoader : LazyMonoSingletonBase<ResourcesLoader>
             ? new AssetLease<T>(asset, () => ReleaseExact(key, info)) : null));
         return done.Task;
     }
+    /// <summary>裸对象没有归还入口。共享 Type 缓存，交付前只减临时引用，保留对象到清理闲置缓存。</summary>
+    internal Task<UnityEngine.Object> LoadRawAsync(string path, Type type)
+    {
+        if (destroyed) return Task.FromResult<UnityEngine.Object>(null);
+        var done = new TaskCompletionSource<UnityEngine.Object>();
+        string key = Key(path, type, false);
+        var info = GetLeaseEntry<UnityEngine.Object>(key);
+        LoadAsyncCore<UnityEngine.Object>(path, type, key, asset =>
+        {
+            ReleaseExact(key, info, false);
+            done.TrySetResult(asset);
+        });
+        return done.Task;
+    }
     private ResInfo<T> GetLeaseEntry<T>(string key)
     {
         ResInfoBase entry;
         if (resDic.TryGetValue(key, out entry)) return (ResInfo<T>)entry;
         var info = new ResInfo<T>(); resDic.Add(key, info); return info;
     }
-    private void ReleaseExact<T>(string key, ResInfo<T> info)
+    private void ReleaseExact<T>(string key, ResInfo<T> info, bool remove = true)
     {
         ResInfoBase current;
         if (!destroyed && resDic.TryGetValue(key, out current) && ReferenceEquals(current, info))
-            Release<T>(key, true, null);
+            Release<T>(key, remove, null);
     }
 
     public T Load<T>(string path) where T : UnityEngine.Object

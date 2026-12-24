@@ -30,6 +30,9 @@ namespace UPandaGF
         /// <summary>当前 UI 缩放。</summary>
         float UiScale { get; }
 
+        /// <summary>立即取得本代次的句柄，加载中也可 CloseAsync。请求被拒绝返回 null，实际加载失败见 State。</summary>
+        UIPanelHandle BeginOpen(Type panelType, object panelArg = null);
+
         /// <summary>打开面板并返回可关闭/查询状态的句柄；失败或取消返回 null。</summary>
         Task<UIPanelHandle<T>> OpenAsync<T>(object panelArg = null) where T : BasePanel;
 
